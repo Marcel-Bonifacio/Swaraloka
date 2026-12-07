@@ -123,7 +123,9 @@ fn download_and_extract_ffmpeg(
 
 /// Get FFmpeg download URL for specific target triple
 fn get_ffmpeg_url_for_target(target: &str) -> Result<String, String> {
-    // Platform-specific URLs
+    // Platform-specific URLs.
+    // These prebuilt FFmpeg archives are hosted by upstream Meetily (Zackriya Solutions).
+    // Swaraloka still downloads them at build time until it hosts or verifies its own copies.
     let url = if target.contains("windows") {
         // Windows
         "https://github.com/Zackriya-Solutions/ffmpeg-binaries/releases/download/0.0.1/ffmpeg-8.0.1-essentials_build.zip"

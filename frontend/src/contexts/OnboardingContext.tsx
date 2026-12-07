@@ -177,6 +177,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   const performAutoDetection = async () => {
     // Check Homebrew (macOS only)
     if (typeof navigator !== 'undefined' && navigator.platform?.toLowerCase().includes('mac')) {
+      // Meetily paths: used to import an existing Meetily library
       const homebrewDbPath = '/usr/local/var/meetily/meeting_minutes.db';
       try {
         const homebrewCheck = await invoke<{ exists: boolean; size: number } | null>(

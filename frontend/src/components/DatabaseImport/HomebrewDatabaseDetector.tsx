@@ -10,6 +10,7 @@ interface HomebrewDatabaseDetectorProps {
   onDecline: () => void;
 }
 
+// Meetily paths: used to import an existing Meetily library
 // Homebrew paths differ between Intel and Apple Silicon Macs
 const HOMEBREW_PATHS = [
   '/opt/homebrew/var/meetily/meeting_minutes.db',  // Apple Silicon (M1/M2/M3)

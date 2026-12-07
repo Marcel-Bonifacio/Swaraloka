@@ -12,7 +12,9 @@ interface LegacyDatabaseImportProps {
   onComplete: () => void;
 }
 
-type ImportState = 'idle' | 'selecting' | 'detecting' | 'importing' | 'success' | 'error';
+// Meetily paths: used to import an existing Meetily library
+// (the copy below refers to Meetily on purpose: it imports data from a Meetily install).
+type ImportState ='idle' | 'selecting' | 'detecting' | 'importing' | 'success' | 'error';
 
 export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImportProps) {
   const [importState, setImportState] = useState<ImportState>('idle');
@@ -119,7 +121,7 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
     <Dialog open={isOpen} onOpenChange={() => {}}>
       <DialogContent className="sm:max-w-[600px]" onPointerDownOutside={(e) => e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle className="text-2xl">Welcome to Meetily!</DialogTitle>
+          <DialogTitle className="text-2xl">Welcome to Swaraloka!</DialogTitle>
           <DialogDescription className="text-base pt-2">
             Do you have data from a previous Meetily installation?
           </DialogDescription>

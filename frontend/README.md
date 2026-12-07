@@ -1,14 +1,14 @@
-# Meetily - Frontend
+# Swaraloka - Frontend
 
 A modern desktop application for recording, transcribing, and analyzing meetings with AI assistance. Built with Next.js and Tauri for a native desktop experience.
 
 ## Features
 
 - Real-time audio recording from both microphone and system audio
-- Live transcription using Whisper ASR (locally running)
+- Live transcription using Whisper or Parakeet (running locally)
 - Native desktop integration using Tauri
 - Rich text editor for note-taking
-- Privacy-focused: All processing happens locally
+- Privacy-focused: recording and transcription happen on your device; summaries use the local or cloud provider you choose
 
 ## Prerequisites
 
@@ -62,8 +62,8 @@ Use `pnpm install --frozen-lockfile` to install the committed dependency set. Wh
 
 2. Clone the repository and navigate to the frontend directory:
    ```bash
-   git clone https://github.com/Zackriya-Solutions/meeting-minutes
-   cd meeting-minutes/frontend
+   git clone https://github.com/Marcel-Bonifacio/swaraloka
+   cd swaraloka/frontend
    ```
   
 
@@ -82,8 +82,8 @@ Use `pnpm install --frozen-lockfile` to install the committed dependency set. Wh
 
 2. Clone the repository and navigate to the frontend directory:
    ```cmd
-   git clone https://github.com/Zackriya-Solutions/meeting-minutes
-   cd meeting-minutes/frontend
+   git clone https://github.com/Marcel-Bonifacio/swaraloka
+   cd swaraloka/frontend
    ```
 
 3. Install dependencies:
@@ -130,7 +130,7 @@ pnpm run tauri:build
 
 ## Local Transcription
 
-Current Meetily does not require a separate FastAPI service, Docker backend, or manually started whisper-server process. Local transcription is handled by the Rust/Tauri desktop app.
+Swaraloka does not require a separate FastAPI service, Docker backend, or manually started whisper-server process. Local transcription is handled by the Rust/Tauri desktop app.
 
 For build and acceleration details, see:
 
