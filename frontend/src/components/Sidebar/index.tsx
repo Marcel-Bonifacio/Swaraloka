@@ -9,7 +9,6 @@ import { ConfirmationModal } from '../ConfirmationModel/confirmation-modal';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { SettingTabs } from '../SettingTabs';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
-import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { toast } from 'sonner';
@@ -47,8 +46,6 @@ const Sidebar: React.FC = () => {
     setCurrentMeeting,
     sidebarItems,
     isCollapsed,
-    doodlePath,
-    doodleDate,
     toggleCollapse,
     handleRecordingToggle,
     searchTranscripts,
@@ -56,7 +53,6 @@ const Sidebar: React.FC = () => {
     isSearching,
     meetings,
     setMeetings,
-    serverAddress
   } = useSidebar();
 
   // Get recording state from RecordingStateContext (single source of truth)
@@ -104,18 +100,11 @@ const Sidebar: React.FC = () => {
   //   }
   // }, [settingsSaveSuccess]);
 
-
   const [deleteModalState, setDeleteModalState] = useState<{ isOpen: boolean; itemId: string | null }>({ isOpen: false, itemId: null });
 
   useEffect(() => {
     // Note: Don't set hardcoded defaults - let DB be the source of truth
     const fetchModelConfig = async () => {
-      // Only make API call if serverAddress is loaded
-      if (!serverAddress) {
-        console.log('Waiting for server address to load before fetching model config');
-        return;
-      }
-
       try {
         const data = await invoke('api_get_model_config') as any;
         if (data && data.provider !== null) {
@@ -138,18 +127,11 @@ const Sidebar: React.FC = () => {
     };
 
     fetchModelConfig();
-  }, [serverAddress]);
-
+  }, []);
 
   useEffect(() => {
     // Note: Don't set hardcoded defaults - let DB be the source of truth
     const fetchTranscriptSettings = async () => {
-      // Only make API call if serverAddress is loaded
-      if (!serverAddress) {
-        console.log('Waiting for server address to load before fetching transcript settings');
-        return;
-      }
-
       try {
         const data = await invoke('api_get_transcript_config') as any;
         if (data && data.provider !== null) {
@@ -160,7 +142,7 @@ const Sidebar: React.FC = () => {
       }
     };
     fetchTranscriptSettings();
-  }, [serverAddress]);
+  }, []);
 
   // Listen for model config updates from other components
   useEffect(() => {
@@ -182,8 +164,6 @@ const Sidebar: React.FC = () => {
     };
   }, []);
 
-
-
   // Handle model config save
   const handleSaveModelConfig = async (config: ModelConfig) => {
     try {
@@ -202,9 +182,6 @@ const Sidebar: React.FC = () => {
       // Emit event to sync other components
       const { emit } = await import('@tauri-apps/api/event');
       await emit('model-config-updated', config);
-
-      // Track settings change
-      await Analytics.trackSettingsChanged('model_config', `${config.provider}_${config.model}`);
     } catch (error) {
       console.error('Error saving model config:', error);
       setSettingsSaveSuccess(false);
@@ -227,12 +204,7 @@ const Sidebar: React.FC = () => {
         apiKey: payload.apiKey,
       });
 
-
       setSettingsSaveSuccess(true);
-
-      // Track settings change
-      const transcriptConfigToSave = updatedConfig || transcriptModelConfig;
-      await Analytics.trackSettingsChanged('transcript_config', `${transcriptConfigToSave.provider}_${transcriptConfigToSave.model}`);
     } catch (error) {
       console.error('Failed to save transcript config:', error);
       setSettingsSaveSuccess(false);
@@ -319,7 +291,6 @@ const Sidebar: React.FC = () => {
     }
   }, [sidebarItems, searchQuery, searchResults, expandedFolders]);
 
-
   const handleDelete = async (itemId: string) => {
     console.log('Deleting item:', itemId);
     const payload = {
@@ -334,9 +305,6 @@ const Sidebar: React.FC = () => {
       console.log('Meeting deleted successfully');
       const updatedMeetings = meetings.filter((m: CurrentMeeting) => m.id !== itemId);
       setMeetings(updatedMeetings);
-
-      // Track meeting deletion
-      Analytics.trackMeetingDeleted(itemId);
 
       // Show success toast
       toast.success("Meeting deleted successfully", {
@@ -402,9 +370,6 @@ const Sidebar: React.FC = () => {
         setCurrentMeeting({ id: meetingId, title: newTitle });
       }
 
-      // Track the edit
-      Analytics.trackButtonClick('edit_meeting_title', 'sidebar');
-
       toast.success("Meeting title updated successfully");
 
       // Close modal and reset state
@@ -456,7 +421,7 @@ const Sidebar: React.FC = () => {
     return (
       <TooltipProvider>
         <div className="flex flex-col items-center space-y-4 mt-4">
-          <Logo isCollapsed={isCollapsed} doodlePath={doodlePath} doodleDate={doodleDate} />
+          <Logo isCollapsed={isCollapsed} />
 
           <Tooltip>
             <TooltipTrigger asChild>
@@ -685,8 +650,6 @@ const Sidebar: React.FC = () => {
         <div className="flex-shrink-0 h-22 flex items-center">
 
           {/* Title container */}
-
-
 
           <div className="flex-1">
             {!isCollapsed && (
