@@ -19,17 +19,21 @@ These are goals, not shipped features.
 
 ## Build from source
 
-Prerequisites: Rust (stable), Node.js 18 or later, and pnpm 9.15.9. On macOS, install the Xcode Command Line Tools; on Windows, Visual Studio Build Tools with the C++ workload. Linux needs the packages listed in [docs/building_in_linux.md](docs/building_in_linux.md).
+Prerequisites: Rust (stable), Node.js 18 or later, and pnpm 9.15.9. On macOS, install full Xcode from the App Store and select it with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`; the Command Line Tools alone are not enough, because the build script of the `cidre` audio dependency runs `xcodebuild`. On Windows, Visual Studio Build Tools with the C++ workload. Linux needs the packages listed in [docs/building_in_linux.md](docs/building_in_linux.md).
 
 ```bash
 git clone https://github.com/Marcel-Bonifacio/swaraloka
 cd swaraloka
 
 # 1. Build and stage the llama-helper sidecar (see docs/BUILDING.md for the exact paths)
-cargo build -p llama-helper
 rustc -vV   # note the "host:" triple
 mkdir -p frontend/src-tauri/binaries
+#    For tauri:dev, a debug helper is enough:
+cargo build -p llama-helper
 cp target/debug/llama-helper frontend/src-tauri/binaries/llama-helper-<host-triple>
+#    For tauri:build, stage a release helper instead (a debug helper makes local summaries much slower):
+cargo build -p llama-helper --release
+cp target/release/llama-helper frontend/src-tauri/binaries/llama-helper-<host-triple>
 
 # 2. Install UI dependencies (newer pnpm versions reject the lockfile overrides)
 cd frontend

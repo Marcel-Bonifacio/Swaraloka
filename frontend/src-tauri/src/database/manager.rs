@@ -1,6 +1,6 @@
 use sqlx::{migrate::MigrateDatabase, Result, Sqlite, SqlitePool, Transaction};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 #[derive(Clone)]
@@ -145,16 +145,62 @@ impl DatabaseManager {
 
         // Copy legacy database to app data directory as meeting_minutes.db
         let target_legacy_path = app_data_dir.join("meeting_minutes.db");
-        log::info!(
-            "Copying legacy database from {} to {}",
-            legacy_db_path,
-            target_legacy_path.display()
-        );
+        let copied = Path::new(legacy_db_path) != target_legacy_path.as_path();
+        let had_db = app_data_dir.join("meeting_minutes.sqlite").exists();
 
-        fs::copy(legacy_db_path, &target_legacy_path).map_err(|e| sqlx::Error::Io(e))?;
+        let result: Result<Self> = async {
+            // Copying a file onto itself would truncate it, so skip the copy when the
+            // legacy database already sits at the target path.
+            if copied {
+                log::info!(
+                    "Copying legacy database from {} to {}",
+                    legacy_db_path,
+                    target_legacy_path.display()
+                );
 
-        // Now use the standard initialization which will detect and migrate the legacy db
-        Self::new_from_app_handle(app_handle).await
+                // Drop WAL leftovers from an earlier attempt; SQLite rebuilds the -shm index.
+                let target_wal = app_data_dir.join("meeting_minutes.db-wal");
+                let _ = fs::remove_file(&target_wal);
+                let _ = fs::remove_file(app_data_dir.join("meeting_minutes.db-shm"));
+
+                fs::copy(legacy_db_path, &target_legacy_path).map_err(|e| sqlx::Error::Io(e))?;
+
+                // A Meetily desktop database (meeting_minutes.sqlite) runs in WAL mode, so its
+                // latest changes may still be in the -wal file. Copy that too and fold it into
+                // the copy, so nothing is lost when the copy is copied again below.
+                let source_wal = PathBuf::from(format!("{}-wal", legacy_db_path));
+                if source_wal.is_file() {
+                    fs::copy(&source_wal, &target_wal).map_err(|e| sqlx::Error::Io(e))?;
+                    let target_str = target_legacy_path.to_string_lossy().to_string();
+                    let pool = SqlitePool::connect(&target_str).await?;
+                    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+                        .execute(&pool)
+                        .await?;
+                    pool.close().await;
+                }
+            }
+
+            // Now use the standard initialization which will detect and migrate the legacy db
+            Self::new_from_app_handle(app_handle).await
+        }
+        .await;
+
+        // If the import failed (for example a database from a newer Meetily with
+        // migrations this build lacks), remove the copies so a fresh start still works.
+        if result.is_err() && copied && !had_db {
+            for name in [
+                "meeting_minutes.sqlite",
+                "meeting_minutes.sqlite-wal",
+                "meeting_minutes.sqlite-shm",
+                "meeting_minutes.db",
+                "meeting_minutes.db-wal",
+                "meeting_minutes.db-shm",
+            ] {
+                let _ = fs::remove_file(app_data_dir.join(name));
+            }
+        }
+
+        result
     }
 
     pub fn pool(&self) -> &SqlitePool {

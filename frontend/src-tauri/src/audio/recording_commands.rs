@@ -206,7 +206,7 @@ fn map_recording_start_error<R: Runtime>(
 ///   own guard reports it.
 /// Resolving `None` to the default is the user's actual choice, so it's silent.
 ///
-/// ponytail: sync pre-flight substitution (matches Pro), not catch-and-retry —
+/// ponytail: sync pre-flight substitution, not catch-and-retry —
 /// stream.rs keeps its hard-fail as the last line of defense. cpal calls
 /// block briefly either way.
 fn resolve_mic_or_default<R: Runtime>(
@@ -1353,20 +1353,6 @@ pub async fn get_recording_meeting_name() -> Result<Option<String>, String> {
         Ok(None)
     }
 }
-
-// ============================================================================
-// DEVICE MONITORING COMMANDS (AirPods/Bluetooth disconnect/reconnect support)
-// ============================================================================
-
-/// Get information about the active audio output device
-/// Used to warn users about Bluetooth playback issues
-#[tauri::command]
-pub async fn get_active_audio_output() -> Result<super::playback_monitor::AudioOutputInfo, String> {
-    super::playback_monitor::get_active_audio_output()
-        .await
-        .map_err(|e| format!("Failed to get audio output info: {}", e))
-}
-
 
 // ============================================================================
 // MIC HOT-SWAP (disconnect recovery)

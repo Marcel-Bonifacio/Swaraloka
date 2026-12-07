@@ -96,11 +96,25 @@ pub async fn check_default_legacy_database(app: AppHandle) -> Result<Option<Stri
     if legacy_db.exists() && legacy_db.is_file() {
         let path_str = legacy_db.to_string_lossy().to_string();
         info!("Found default legacy database: {}", path_str);
-        Ok(Some(path_str))
-    } else {
-        info!("No default legacy database found");
-        Ok(None)
+        return Ok(Some(path_str));
     }
+
+    // Meetily 0.5 desktop data lives next to ours, under its old app identifier.
+    // Swaraloka uses a new identifier, so look there too and copy it in.
+    if let Some(data_dir) = app_data_dir.parent() {
+        let meetily_db = data_dir.join("com.meetily.ai").join("meeting_minutes.sqlite");
+        let non_empty = std::fs::metadata(&meetily_db)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        if non_empty {
+            let path_str = meetily_db.to_string_lossy().to_string();
+            info!("Found Meetily desktop database: {}", path_str);
+            return Ok(Some(path_str));
+        }
+    }
+
+    info!("No default legacy database found");
+    Ok(None)
 }
 
 /// Check if the Homebrew database exists and return its size

@@ -16,7 +16,7 @@ A modern desktop application for recording, transcribing, and analyzing meetings
 - Node.js (v18 or later)
 - Rust (latest stable)
 - pnpm (v9.15.9)
-- [Xcode Command Line Tools](https://developer.apple.com/download/all/?q=xcode)
+- Full [Xcode](https://apps.apple.com/app/xcode/id497799835), selected with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` (the Command Line Tools alone are not enough: the `cidre` dependency's build script runs `xcodebuild`)
 
 ### For Windows:
 - Node.js (v18 or later)
@@ -56,8 +56,9 @@ Use `pnpm install --frozen-lockfile` to install the committed dependency set. Wh
    # Install pnpm
    npm install -g pnpm@9.15.9
    
-   # Install Xcode Command Line Tools
-   xcode-select --install
+   # Install full Xcode from the App Store, then select it
+   # (the Command Line Tools alone cannot run xcodebuild, which cidre's build script needs)
+   sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
    ```
 
 2. Clone the repository and navigate to the frontend directory:
