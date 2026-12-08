@@ -82,6 +82,27 @@ describe('meeting titles for new recordings', () => {
     expect(displayTitleFor('Standup_09_05_07')).toBe('Standup_09_05_07');
   });
 
+  test('a start that loses the race puts back the live recording title', () => {
+    rememberDisplayTitle('Standup_21_47_03', 'Standup');
+    const undoLoser = rememberDisplayTitle('Standup_21_47_04', 'Standup');
+    undoLoser(); // backend rejected the second start: already in progress
+    expect(displayTitleFor('Standup_21_47_03')).toBe('Standup');
+    expect(displayTitleFor('Standup_21_47_04')).toBe('Standup_21_47_04');
+  });
+
+  test('an earlier start that loses does not remove the winner title', () => {
+    const undoLoser = rememberDisplayTitle('Standup_21_47_03', 'Standup');
+    rememberDisplayTitle('Review_21_47_04', 'Review');
+    undoLoser(); // the later start won; the earlier one was rejected
+    expect(displayTitleFor('Review_21_47_04')).toBe('Review');
+  });
+
+  test('a failed start with no earlier entry leaves nothing behind', () => {
+    const undo = rememberDisplayTitle('Standup_09_05_07', 'Standup');
+    undo();
+    expect(sessionStorage.getItem('recording_display_title')).toBeNull();
+  });
+
   test('a long typed title is cut by bytes for the folder name but kept whole for display', () => {
     const typed = '会議'.repeat(100); // 200 characters, 600 UTF-8 bytes
     const { displayTitle, backendName } = resolveMeetingTitles(typed, NOW);

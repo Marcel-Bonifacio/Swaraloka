@@ -90,8 +90,13 @@ export function useCopyOperations({
       .map(t => `${formatTime(t.audio_start_time, t.timestamp)} ${t.text}  `)
       .join('\n');
 
-    await navigator.clipboard.writeText(header + date + fullTranscript);
-    toast.success('Transcript copied.');
+    try {
+      await navigator.clipboard.writeText(header + date + fullTranscript);
+      toast.success('Transcript copied.');
+    } catch (error) {
+      console.error('Failed to copy transcript:', error);
+      toast.error("Couldn't copy the transcript.");
+    }
   }, [meeting, meetingTitle, fetchAllTranscripts]);
 
   // Copy summary to clipboard

@@ -111,13 +111,31 @@ export function resolveMeetingTitles(typedTitle?: string, now: Date = new Date()
 
 const DISPLAY_TITLE_KEY = 'recording_display_title';
 
-/** Remember the plain title for a backend name (cleared by forgetDisplayTitle). */
-export function rememberDisplayTitle(backendName: string, displayTitle: string): void {
+/**
+ * Remember the plain title for a backend name (cleared by forgetDisplayTitle). It is stored
+ * before the native start so the recording-started listener can read it. Returns an undo for a
+ * start that fails: it puts back the previous entry, but only while this entry is still the
+ * stored one, so a start that lost a race never removes the live recording's title.
+ */
+export function rememberDisplayTitle(backendName: string, displayTitle: string): () => void {
+  const value = JSON.stringify({ backendName, displayTitle });
+  let previous: string | null;
   try {
-    sessionStorage.setItem(DISPLAY_TITLE_KEY, JSON.stringify({ backendName, displayTitle }));
+    previous = sessionStorage.getItem(DISPLAY_TITLE_KEY);
+    sessionStorage.setItem(DISPLAY_TITLE_KEY, value);
   } catch {
     // sessionStorage unavailable: the backend name is used as the title.
+    return () => {};
   }
+  return () => {
+    try {
+      if (sessionStorage.getItem(DISPLAY_TITLE_KEY) !== value) return;
+      if (previous === null) sessionStorage.removeItem(DISPLAY_TITLE_KEY);
+      else sessionStorage.setItem(DISPLAY_TITLE_KEY, previous);
+    } catch {
+      // ignore
+    }
+  };
 }
 
 export function forgetDisplayTitle(): void {

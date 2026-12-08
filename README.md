@@ -79,14 +79,14 @@ Features that paid tools such as Meetily PRO sell are written from scratch here.
 
 ## Build from source
 
-You need Rust (stable), Node.js 18 or later, and pnpm 9.15.9.
+You need Rust (stable), Node.js 20.19 or later (or 22.12 or later), and pnpm 9.15.9.
 
 - **macOS:** full Xcode from the App Store, selected with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`. The Command Line Tools alone are not enough, because the `cidre` audio dependency runs `xcodebuild`.
 - **Windows:** Visual Studio Build Tools with the C++ workload.
 
 ```bash
-git clone https://github.com/Marcel-Bonifacio/swaraloka
-cd swaraloka
+git clone https://github.com/Marcel-Bonifacio/Swaraloka
+cd Swaraloka
 
 # 1. Build and stage the llama-helper sidecar (see docs/BUILDING.md for the exact paths)
 rustc -vV   # note the "host:" triple
@@ -94,7 +94,7 @@ mkdir -p frontend/src-tauri/binaries
 cargo build -p llama-helper --release
 cp target/release/llama-helper frontend/src-tauri/binaries/llama-helper-<host-triple>
 
-# 2. Install UI dependencies (newer pnpm versions reject the lockfile overrides)
+# 2. Install UI dependencies with the pnpm version the lockfile was made with
 cd frontend
 npx -y pnpm@9.15.9 install --frozen-lockfile
 

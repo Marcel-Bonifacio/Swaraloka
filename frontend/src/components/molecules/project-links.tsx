@@ -4,9 +4,9 @@ import { ArrowUpRight } from 'lucide-react';
 import { clsx } from 'clsx';
 import { SettingsGroup, SettingsRow } from '@/components/molecules/settings-section';
 
-export const SOURCE_URL = 'https://github.com/Marcel-Bonifacio/swaraloka';
-export const ISSUES_URL = 'https://github.com/Marcel-Bonifacio/swaraloka/issues';
-export const LICENCES_URL = 'https://github.com/Marcel-Bonifacio/swaraloka/blob/main/NOTICE.md';
+export const SOURCE_URL = 'https://github.com/Marcel-Bonifacio/Swaraloka';
+export const ISSUES_URL = 'https://github.com/Marcel-Bonifacio/Swaraloka/issues';
+export const LICENCES_URL = 'https://github.com/Marcel-Bonifacio/Swaraloka/blob/main/NOTICE.md';
 export const UPSTREAM_URL = 'https://github.com/Zackriya-Solutions/meetily';
 
 export const LINK_ERROR = "Couldn't open the link. Check your default browser and try again.";

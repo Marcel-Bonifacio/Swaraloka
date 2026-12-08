@@ -135,11 +135,15 @@ function MeetingDetailsContent() {
         transcripts: transcripts, // Paginated transcripts from hook
         folder_path: metadata.folder_path, // For retranscription feature
       });
-
-      // Sync with sidebar context
-      setCurrentMeeting({ id: metadata.id, title: metadata.title });
     }
-  }, [metadata, transcripts, meetingId, isLoadingTranscripts, setCurrentMeeting]);
+  }, [metadata, transcripts, meetingId, isLoadingTranscripts]);
+
+  // Sync with sidebar context only when metadata is (re)loaded, not on every transcript page:
+  // metadata.title goes stale after a rename and would otherwise undo it.
+  useEffect(() => {
+    if (isLoadingTranscripts || !metadata || metadata.id !== meetingId) return;
+    setCurrentMeeting({ id: metadata.id, title: metadata.title });
+  }, [metadata, meetingId, isLoadingTranscripts, setCurrentMeeting]);
 
   // Handle transcript loading errors
   useEffect(() => {

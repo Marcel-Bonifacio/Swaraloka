@@ -291,6 +291,9 @@ export function useDownloadProgressToast() {
       error?: string;
     }>('builtin-ai-download-progress', (event) => {
       const { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
+      // A second request for a model that is already downloading is rejected; the first download
+      // keeps running and reports its own progress, so this is not a failure to show.
+      if (status === 'error' && /already in progress/i.test(error ?? '')) return;
 
       const downloadData: DownloadProgress = {
         modelName: model,

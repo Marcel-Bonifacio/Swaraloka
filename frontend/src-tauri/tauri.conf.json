@@ -68,7 +68,7 @@
         "longDescription": "Swaraloka is a lightweight, private, local-first meeting assistant. Record meetings, transcribe audio on your device and create summaries with a local model or a provider you choose. No telemetry and no account. Your recordings and transcripts stay on your device.",
         "category": "Productivity",
         "publisher": "Swaraloka contributors",
-        "homepage": "https://github.com/Marcel-Bonifacio/swaraloka",
+        "homepage": "https://github.com/Marcel-Bonifacio/Swaraloka",
         "targets": [
             "deb",
             "appimage",
@@ -79,6 +79,7 @@
         ],
         "createUpdaterArtifacts": false,
         "icon": [
+            "icons/icon.png",
             "icons/32x32.png",
             "icons/128x128.png",
             "icons/128x128@2x.png",

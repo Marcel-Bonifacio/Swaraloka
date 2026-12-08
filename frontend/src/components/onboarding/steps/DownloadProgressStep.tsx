@@ -16,6 +16,11 @@ import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 
 const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
 
+// The native side rejects a second request for a model that is already downloading. That is
+// not a failure: the first download keeps running and keeps sending its own progress.
+const isAlreadyDownloading = (error: unknown) =>
+  String(error ?? '').includes('Download already in progress');
+
 type DownloadStatus = 'waiting' | 'downloading' | 'completed' | 'cancelled' | 'error';
 
 interface DownloadState {
@@ -33,21 +38,25 @@ export function DownloadProgressStep() {
     selectedSummaryModel,
     recommendedSummaryModel,
     parakeetDownloaded,
+    parakeetProgressInfo,
     setParakeetDownloaded,
     summaryModelDownloaded,
     setSummaryModelDownloaded,
     startBackgroundDownloads,
+    retryParakeetDownload,
   } = useOnboarding();
   const { finish } = useOnboardingFinish();
 
   const isMac = isMacPlatform();
 
+  // Start from the last progress the context saw, so coming back to this step mid-download
+  // shows where the download is rather than 0%.
   const [parakeetState, setParakeetState] = useState<DownloadState>({
     status: parakeetDownloaded ? 'completed' : 'waiting',
-    progress: parakeetDownloaded ? 100 : 0,
-    downloadedMb: 0,
-    totalMb: 670,
-    speedMbps: 0,
+    progress: parakeetDownloaded ? 100 : parakeetProgressInfo.percent,
+    downloadedMb: parakeetProgressInfo.downloadedMb,
+    totalMb: parakeetProgressInfo.totalMb || 670,
+    speedMbps: parakeetProgressInfo.speedMbps,
   });
 
   const [summaryState, setSummaryState] = useState<DownloadState>({
@@ -88,7 +97,8 @@ export function DownloadProgressStep() {
     }));
 
     try {
-      await invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL });
+      // Through the context, so a download it already has running is not requested twice.
+      await retryParakeetDownload();
       // Progress events will update state
     } catch (error) {
       console.error('[DownloadProgressStep] Retry failed:', error);
@@ -234,7 +244,7 @@ export function DownloadProgressStep() {
     const unlistenError = listen<{ modelName: string; error: string }>(
       'parakeet-model-download-error',
       (event) => {
-        if (event.payload.modelName === PARAKEET_MODEL) {
+        if (event.payload.modelName === PARAKEET_MODEL && !isAlreadyDownloading(event.payload.error)) {
           setParakeetState((prev) => ({
             ...prev,
             status: 'error',
@@ -263,6 +273,7 @@ export function DownloadProgressStep() {
       error?: string;
     }>('builtin-ai-download-progress', (event) => {
       const { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
+      if (status === 'error' && isAlreadyDownloading(error)) return;
       if (selectedSummaryModel && model === selectedSummaryModel) {
         setSummaryState((prev) => ({
           ...prev,

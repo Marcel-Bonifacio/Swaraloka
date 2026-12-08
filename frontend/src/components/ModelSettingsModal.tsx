@@ -153,6 +153,22 @@ export function ModelSettingsModal({
   const providerApiKeys = configContext?.providerApiKeys;
   const updateProviderApiKey = configContext?.updateProviderApiKey;
 
+  // Picks write straight to the live config. In dialog use (onCancel set), closing
+  // without saving (Cancel, Escape, clicking outside) puts back the config from open.
+  const configOnOpen = useRef<ModelConfig>(modelConfig);
+  const setModelConfigRef = useRef(setModelConfig);
+  setModelConfigRef.current = setModelConfig;
+  const restoreConfigOnOpen = () => setModelConfigRef.current(configOnOpen.current);
+  const hasCancel = !!onCancel;
+  useEffect(() => {
+    if (!hasCancel) return;
+    return restoreConfigOnOpen;
+  }, [hasCancel]);
+  const handleCancel = () => {
+    restoreConfigOnOpen();
+    onCancel?.();
+  };
+
   const [models, setModels] = useState<OllamaModel[]>([]);
   const [error, setError] = useState<string>('');
   const [apiKey, setApiKey] = useState<string | null>(modelConfig.apiKey || null);
@@ -662,6 +678,7 @@ export function ModelSettingsModal({
       model: modelConfig.provider === 'custom-openai' ? customOpenAIModel.trim() : modelConfig.model,
     };
     setModelConfig(updatedConfig);
+    configOnOpen.current = updatedConfig;
     console.log('ModelSettingsModal - handleSave - Updated ModelConfig:', { provider: updatedConfig.provider, model: updatedConfig.model });
 
     // Persist confirmed model choice to per-provider cache
@@ -1386,7 +1403,7 @@ export function ModelSettingsModal({
 
       <div className="flex justify-end gap-2">
         {onCancel && (
-          <Button type="button" variant="secondary" onClick={onCancel}>
+          <Button type="button" variant="secondary" onClick={handleCancel}>
             Cancel
           </Button>
         )}

@@ -181,7 +181,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
             </SettingsRow>
             <SettingsRow
               title="Format"
-              description={`Files are named recording_YYYYMMDD_HHMMSS.${preferences.file_format}.`}
+              description="Each meeting gets its own folder, named after the meeting and its date, with the audio inside."
               value={format}
             />
           </>

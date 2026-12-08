@@ -31,7 +31,7 @@ graph TD
 
 *   Provides the user interface for managing meetings, displaying transcriptions, and configuring the application.
 *   Communicates with the Rust core through Tauri's command system.
-*   Vite builds a static single-page app into `frontend/out`, which Tauri loads as `frontendDist`. [App.tsx](../frontend/src/App.tsx) holds the provider tree and the routes (`/`, `/meeting-details`, `/settings`, `/feedback`); [navigation.ts](../frontend/src/lib/navigation.ts) is a small history-based router. History routing (not hash routing) is required because the tray navigates with `window.location.assign('/settings')`.
+*   Vite builds a static single-page app into `frontend/out`, which Tauri loads as `frontendDist`. [App.tsx](../frontend/src/App.tsx) holds the provider tree and the routes (`/`, `/meeting-details`, `/settings`; any other path shows Home); [navigation.ts](../frontend/src/lib/navigation.ts) is a small history-based router. History routing (not hash routing) is required because the tray navigates with `window.location.assign('/settings')`.
 *   Settings, onboarding, audio import, model settings and the summary editor and renderer are lazy-loaded chunks. Summaries are shown and edited as markdown.
 
 ### Backend (Rust Core)

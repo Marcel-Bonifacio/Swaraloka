@@ -6,7 +6,7 @@ import { Mic, PanelLeftClose, PanelLeftOpen, Search, Settings, Upload, X } from 
 import { useRouter, usePathname } from '@/lib/navigation';
 import { useSidebar, type CurrentMeeting } from './SidebarProvider';
 import { groupMeetings, meetingTimeLabel, formatElapsed } from './groupMeetings';
-import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -91,9 +91,12 @@ function RecordButton({ collapsed }: { collapsed: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const { handleRecordingToggle } = useSidebar();
-  const { isRecording, isPaused, activeDuration, isStartingRecording, isStopping, isProcessing, isSaving } =
+  const { isRecording, isPaused, activeDuration, isStartingRecording, isStopping, isProcessing, isSaving, status } =
     useRecordingState();
-  const isFinishing = !isRecording && (isStopping || isProcessing || isSaving);
+  // A saved recording stays "completed" for about 2 s while the app opens the meeting; starting a new
+  // recording in that window would be reset by the pending navigation, so the button waits it out.
+  const isSaved = status === RecordingStatus.COMPLETED;
+  const isFinishing = !isRecording && (isStopping || isProcessing || isSaving || isSaved);
 
   let label: string;
   let content: ReactNode;
@@ -119,7 +122,7 @@ function RecordButton({ collapsed }: { collapsed: boolean }) {
       </>
     );
   } else if (isStartingRecording || isFinishing) {
-    label = isStartingRecording ? 'Starting…' : 'Saving…';
+    label = isStartingRecording ? 'Starting…' : isSaved ? 'Saved' : 'Saving…';
     disabled = true;
     onClick = () => {};
     content = (

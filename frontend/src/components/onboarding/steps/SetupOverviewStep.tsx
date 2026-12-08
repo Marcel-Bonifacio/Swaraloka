@@ -30,7 +30,7 @@ export function SetupOverviewStep() {
             Download
           </Button>
           <a
-            href="https://github.com/Marcel-Bonifacio/swaraloka/issues"
+            href="https://github.com/Marcel-Bonifacio/Swaraloka/issues"
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-sm text-footnote text-muted underline-offset-4 transition-colors duration-150 ease-out hover:text-ink hover:underline"

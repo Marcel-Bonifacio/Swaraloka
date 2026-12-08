@@ -405,6 +405,9 @@ export function SummaryPanel({
                   type="button"
                   className={textLinkClasses}
                   onClick={() => setSettingsDialogOpen(true)}
+                  // The dialog remembers the config it opened with (Cancel restores it), so it waits
+                  // until the saved config has loaded.
+                  disabled={isModelConfigLoading}
                   aria-label={hasModel ? 'Change summary model' : 'Choose summary model'}
                 >
                   {hasModel ? 'Change' : 'Choose'}

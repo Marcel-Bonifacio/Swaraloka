@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search [issues](https://github.com/Marcel-Bonifacio/swaraloka/issues?q=is%3Aissue) and [PRs](https://github.com/Marcel-Bonifacio/swaraloka/pulls?q=is%3Apr) first. If an existing report covers the problem, add useful reproduction details there instead.
+        Search [issues](https://github.com/Marcel-Bonifacio/Swaraloka/issues?q=is%3Aissue) and [PRs](https://github.com/Marcel-Bonifacio/Swaraloka/pulls?q=is%3Apr) first. If an existing report covers the problem, add useful reproduction details there instead.
         Use synthetic examples or redact sensitive information. Do not attach private meeting recordings, transcripts, credentials, or unredacted logs.
   - type: checkboxes
     id: duplicate-search

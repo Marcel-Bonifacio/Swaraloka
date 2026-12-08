@@ -15,7 +15,7 @@ See [architecture and audio pipeline](docs/architecture.md), including [frontend
 
 ## Development Commands
 
-Use pnpm 9.15.9 (for example `npx -y pnpm@9.15.9 <command>`; newer pnpm versions reject the lockfile overrides). Run these commands from `frontend/`:
+Use Node.js 20.19+ or 22.12+ and pnpm 9.15.9, the version the lockfile was made with (for example `npx -y pnpm@9.15.9 <command>`). Run these commands from `frontend/`:
 
 Before running desktop dev/build commands, complete the [first-run sidecar setup](docs/BUILDING.md#first-run-sidecar-setup). Installing frontend dependencies alone does not stage `llama-helper`.
 

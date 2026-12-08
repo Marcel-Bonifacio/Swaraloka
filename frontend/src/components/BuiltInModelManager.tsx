@@ -36,6 +36,11 @@ const TAGLINES: Record<string, string> = {
   'gemma3:1b': 'Fastest, needs about 1 GB of memory',
 };
 
+// The app rejects a second download of a model that is already downloading.
+// That is not a failure: the first download keeps going.
+const isAlreadyDownloadingError = (message: unknown) =>
+  /already in progress/i.test(String(message ?? ''));
+
 interface BuiltInModelManagerProps {
   selectedModel: string;
   onModelSelect: (model: string) => void;
@@ -86,7 +91,13 @@ export function BuiltInModelManager({
 
     const setupListener = async () => {
       unlisten = await listen('builtin-ai-download-progress', (event: any) => {
-        const { model, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
+        const { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
+
+        // A duplicate download request for a model that is already downloading:
+        // keep showing the running download.
+        if (status === 'error' && isAlreadyDownloadingError(error)) {
+          return;
+        }
 
         // Update percentage progress
         setDownloadProgress((prev) => ({
@@ -221,6 +232,11 @@ export function BuiltInModelManager({
         return;
       }
 
+      // Already downloading (for example started during onboarding): keep showing progress.
+      if (isAlreadyDownloadingError(errorMsg)) {
+        return;
+      }
+
       // For real errors, show toast and remove from downloading
       toast.error(`Couldn't download ${modelName}.`);
 
@@ -280,8 +296,10 @@ export function BuiltInModelManager({
         {models.map((model) => {
           const progress = downloadProgress[model.name];
           const progressInfo = downloadProgressInfo[model.name];
-          const modelIsDownloading = downloadingModels.has(model.name);
           const statusType = model.status.type;
+          // The download may have started elsewhere (for example during onboarding)
+          // before any progress event reached this view.
+          const modelIsDownloading = downloadingModels.has(model.name) || statusType === 'downloading';
           const state: ModelCardState = modelIsDownloading
             ? 'downloading'
             : statusType === 'available'
@@ -302,7 +320,7 @@ export function BuiltInModelManager({
               meta={[formatSummaryModelSizeLabelFromMb(model.size_mb)]}
               state={state}
               selected={isSelected}
-              progress={modelIsDownloading ? (progress ?? null) : null}
+              progress={modelIsDownloading ? (progress ?? model.status.progress ?? null) : null}
               progressText={
                 progressInfo?.totalMb > 0 ? (
                   <>

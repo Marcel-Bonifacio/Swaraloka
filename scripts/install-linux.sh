@@ -1,9 +1,9 @@
 #!/bin/sh
 # Swaraloka Linux installer.
-#   curl -fsSL https://raw.githubusercontent.com/Marcel-Bonifacio/swaraloka/main/scripts/install-linux.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Marcel-Bonifacio/Swaraloka/main/scripts/install-linux.sh | sh
 set -eu
 
-REPO="Marcel-Bonifacio/swaraloka"
+REPO="Marcel-Bonifacio/Swaraloka"
 SCRIPT_URL="https://raw.githubusercontent.com/$REPO/main/scripts/install-linux.sh"
 APP_DIR="$HOME/.local/share/swaraloka"
 APPIMAGE="$APP_DIR/swaraloka.AppImage"
@@ -13,7 +13,7 @@ ICON="$HOME/.local/share/icons/hicolor/512x512/apps/swaraloka.png"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/io.github.marcel-bonifacio.swaraloka"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/swaraloka"
 DOCS_DIR=$(xdg-user-dir DOCUMENTS 2>/dev/null || true)
-RECORDINGS_DIR="${DOCS_DIR:-$HOME/Documents}/swaraloka-recordings"
+RECORDINGS_DIR="${DOCS_DIR:-$HOME/Documents}/Swaraloka Recordings"
 
 if [ -t 1 ]; then
   GREEN=$(printf '\033[32m'); YELLOW=$(printf '\033[33m'); RED=$(printf '\033[31m'); RESET=$(printf '\033[0m')

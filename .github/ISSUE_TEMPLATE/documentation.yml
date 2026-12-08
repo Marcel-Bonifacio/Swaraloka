@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search [issues](https://github.com/Marcel-Bonifacio/swaraloka/issues?q=is%3Aissue) and [PRs](https://github.com/Marcel-Bonifacio/swaraloka/pulls?q=is%3Apr) first. Add useful details to an existing report if it already covers the problem.
+        Search [issues](https://github.com/Marcel-Bonifacio/Swaraloka/issues?q=is%3Aissue) and [PRs](https://github.com/Marcel-Bonifacio/Swaraloka/pulls?q=is%3Apr) first. Add useful details to an existing report if it already covers the problem.
         Straightforward documentation corrections can also go directly to a PR; an issue is not required just to submit a fix.
   - type: checkboxes
     id: duplicate-search

@@ -4,7 +4,7 @@ version = "0.5.0"
 description = "Swaraloka: a lightweight, private, local-first meeting assistant (fork of Meetily)"
 authors = ["Sujith S", "Swaraloka contributors"]
 license = "MIT"
-repository = "https://github.com/Marcel-Bonifacio/swaraloka"
+repository = "https://github.com/Marcel-Bonifacio/Swaraloka"
 edition = "2021"
 rust-version = "1.77"
 

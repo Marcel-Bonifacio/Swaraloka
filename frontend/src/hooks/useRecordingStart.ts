@@ -7,7 +7,6 @@ import { useRecordingState, RecordingStatus } from '@/contexts/RecordingStateCon
 import { recordingService } from '@/services/recordingService';
 import { showRecordingNotification } from '@/lib/recordingNotification';
 import {
-  forgetDisplayTitle,
   rememberDisplayTitle,
   resolveMeetingTitles,
   setDraftMeetingTitle,
@@ -72,7 +71,7 @@ export function useRecordingStart(
     const titles = resolveMeetingTitles(title);
     // The backend name is filesystem-safe; the display title (typed, or the friendly date) is
     // what the UI shows and what the meeting is saved as.
-    rememberDisplayTitle(titles.backendName, titles.displayTitle);
+    const undoDisplayTitle = rememberDisplayTitle(titles.backendName, titles.displayTitle);
     setMeetingTitle(titles.displayTitle);
 
     // Set STARTING status before initiating backend recording
@@ -86,10 +85,9 @@ export function useRecordingStart(
         titles.backendName
       );
     } catch (error) {
-      // A rejected duplicate start must not touch the live recording's remembered title.
-      if (!String(error instanceof Error ? error.message : error).includes('already in progress')) {
-        forgetDisplayTitle();
-      }
+      // Put back the previous entry so a start that lost to a live recording (or failed)
+      // does not leave its title in place of the live recording's.
+      undoDisplayTitle();
       throw error;
     }
     // The draft was used for this recording.
