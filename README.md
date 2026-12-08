@@ -57,7 +57,7 @@ See [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents should read [AGENTS.md](AGENTS.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits and licence
 

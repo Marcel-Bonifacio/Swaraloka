@@ -206,7 +206,7 @@ fn map_recording_start_error<R: Runtime>(
 ///   own guard reports it.
 /// Resolving `None` to the default is the user's actual choice, so it's silent.
 ///
-/// ponytail: sync pre-flight substitution, not catch-and-retry —
+/// Substitutes the device before starting rather than retrying after a failure;
 /// stream.rs keeps its hard-fail as the last line of defense. cpal calls
 /// block briefly either way.
 fn resolve_mic_or_default<R: Runtime>(
