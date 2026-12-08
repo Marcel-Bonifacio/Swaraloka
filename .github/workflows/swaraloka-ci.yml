@@ -56,7 +56,7 @@ jobs:
           fi
       - name: Unit tests
         working-directory: frontend
-        run: bun test
+        run: bun test --isolate  # each file gets a fresh module registry, so mock.module cannot leak
 
   rust:
     name: Rust check (${{ matrix.name }})

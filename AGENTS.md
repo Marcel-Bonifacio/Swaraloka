@@ -25,7 +25,7 @@ Before running desktop dev/build commands, complete the [first-run sidecar setup
 | `pnpm run tauri:dev` | Run the full desktop app |
 | `pnpm run tauri:build` | Build the desktop app for production |
 | `pnpm run typecheck` | Type-check the UI |
-| `bun test` | Run the UI unit tests in `frontend/tests/` |
+| `bun test --isolate` | Run the UI unit tests in `frontend/tests/` (`--isolate` keeps one file's module mocks from leaking into the next) |
 | `pnpm run dev:mock` | Run the UI in a browser against synthetic native data (`dev/tauri-mock.ts`) |
 
 Use the Tauri app for development and validation; the Vite dev server alone, including `dev:mock`, does not exercise native commands, audio, or permissions.

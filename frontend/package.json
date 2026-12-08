@@ -7,7 +7,7 @@
         "dev:mock": "vite --mode mock",
         "build": "tsc --noEmit && vite build",
         "preview": "vite preview",
-        "test": "bun test",
+        "test": "bun test --isolate",
         "typecheck": "tsc --noEmit",
         "tauri": "tauri",
         "tauri:dev": "node scripts/tauri-auto.js dev",
