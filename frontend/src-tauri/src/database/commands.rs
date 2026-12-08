@@ -99,19 +99,8 @@ pub async fn check_default_legacy_database(app: AppHandle) -> Result<Option<Stri
         return Ok(Some(path_str));
     }
 
-    // Meetily 0.5 desktop data lives next to ours, under its old app identifier.
-    // Swaraloka uses a new identifier, so look there too and copy it in.
-    if let Some(data_dir) = app_data_dir.parent() {
-        let meetily_db = data_dir.join("com.meetily.ai").join("meeting_minutes.sqlite");
-        let non_empty = std::fs::metadata(&meetily_db)
-            .map(|m| m.is_file() && m.len() > 0)
-            .unwrap_or(false);
-        if non_empty {
-            let path_str = meetily_db.to_string_lossy().to_string();
-            info!("Found Meetily desktop database: {}", path_str);
-            return Ok(Some(path_str));
-        }
-    }
+    // An installed Meetily's library (com.meetily.ai) is deliberately not detected here:
+    // it holds the user's API keys and meetings, so importing it must be an explicit choice.
 
     info!("No default legacy database found");
     Ok(None)

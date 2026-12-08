@@ -1,6 +1,7 @@
-use sqlx::{migrate::MigrateDatabase, Result, Sqlite, SqlitePool, Transaction};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{migrate::MigrateDatabase, ConnectOptions, Connection, Result, Sqlite, SqlitePool, Transaction};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::Manager;
 
 #[derive(Clone)]
@@ -32,7 +33,12 @@ impl DatabaseManager {
 
         let pool = SqlitePool::connect(tauri_db_path).await?;
 
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        if let Err(e) = sqlx::migrate!("./migrations").run(&pool).await {
+            // Close before returning so a failed import can delete the files
+            // (Windows cannot delete a database file that is still open).
+            pool.close().await;
+            return Err(e.into());
+        }
 
         Ok(DatabaseManager { pool })
     }
@@ -158,26 +164,26 @@ impl DatabaseManager {
                     target_legacy_path.display()
                 );
 
-                // Drop WAL leftovers from an earlier attempt; SQLite rebuilds the -shm index.
-                let target_wal = app_data_dir.join("meeting_minutes.db-wal");
-                let _ = fs::remove_file(&target_wal);
-                let _ = fs::remove_file(app_data_dir.join("meeting_minutes.db-shm"));
-
-                fs::copy(legacy_db_path, &target_legacy_path).map_err(|e| sqlx::Error::Io(e))?;
-
-                // A Meetily desktop database (meeting_minutes.sqlite) runs in WAL mode, so its
-                // latest changes may still be in the -wal file. Copy that too and fold it into
-                // the copy, so nothing is lost when the copy is copied again below.
-                let source_wal = PathBuf::from(format!("{}-wal", legacy_db_path));
-                if source_wal.is_file() {
-                    fs::copy(&source_wal, &target_wal).map_err(|e| sqlx::Error::Io(e))?;
-                    let target_str = target_legacy_path.to_string_lossy().to_string();
-                    let pool = SqlitePool::connect(&target_str).await?;
-                    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-                        .execute(&pool)
-                        .await?;
-                    pool.close().await;
+                // Leftovers from an earlier attempt would make VACUUM INTO fail.
+                for name in ["meeting_minutes.db", "meeting_minutes.db-wal", "meeting_minutes.db-shm"] {
+                    let _ = fs::remove_file(app_data_dir.join(name));
                 }
+
+                // Snapshot through SQLite instead of copying files: VACUUM INTO reads the source
+                // in one transaction (including any -wal content), so a database that another
+                // app still has open is copied consistently. The source is opened read-only.
+                let mut source = SqliteConnectOptions::new()
+                    .filename(legacy_db_path)
+                    .read_only(true)
+                    .connect()
+                    .await?;
+                let target_str = target_legacy_path.to_string_lossy().to_string();
+                let snapshot = sqlx::query("VACUUM INTO ?")
+                    .bind(&target_str)
+                    .execute(&mut source)
+                    .await;
+                source.close().await?;
+                snapshot?;
             }
 
             // Now use the standard initialization which will detect and migrate the legacy db
@@ -196,7 +202,16 @@ impl DatabaseManager {
                 "meeting_minutes.db-wal",
                 "meeting_minutes.db-shm",
             ] {
-                let _ = fs::remove_file(app_data_dir.join(name));
+                let path = app_data_dir.join(name);
+                if let Err(e) = fs::remove_file(&path) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        log::error!(
+                            "Failed to remove {} after a failed import: {}",
+                            path.display(),
+                            e
+                        );
+                    }
+                }
             }
         }
 
