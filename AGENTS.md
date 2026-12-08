@@ -5,7 +5,7 @@ These instructions apply to AI coding agents working in this repository.
 ## Project Overview
 
 - Swaraloka is a lightweight, private, local-first desktop application for recording meetings, transcribing audio, and generating summaries. It is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily); see [NOTICE.md](NOTICE.md).
-- The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
+- The supported app lives in `frontend/`: a React single-page app built with Vite provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
 - Local transcription uses Whisper or Parakeet. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
 - There is no separate server process; do not add one.
@@ -24,8 +24,11 @@ Before running desktop dev/build commands, complete the [first-run sidecar setup
 | `pnpm install --frozen-lockfile` | Install the committed dependency set |
 | `pnpm run tauri:dev` | Run the full desktop app |
 | `pnpm run tauri:build` | Build the desktop app for production |
+| `pnpm run typecheck` | Type-check the UI |
+| `bun test` | Run the UI unit tests in `frontend/tests/` |
+| `pnpm run dev:mock` | Run the UI in a browser against synthetic native data (`dev/tauri-mock.ts`) |
 
-Use the Tauri app for development and validation; a standalone Next.js server does not exercise native commands, audio, or permissions.
+Use the Tauri app for development and validation; the Vite dev server alone, including `dev:mock`, does not exercise native commands, audio, or permissions.
 
 See [build and platform setup](docs/BUILDING.md), [development commands and debugging](docs/BUILDING.md#development-commands-and-debugging), and [GPU acceleration](docs/GPU_ACCELERATION.md) for prerequisites and platform-specific options. After sidecar preparation, prefer the package scripts over clean-run wrappers, which can remove dependencies and generated output.
 
@@ -61,6 +64,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Whisper model loading and acceleration | [whisper_engine/](frontend/src-tauri/src/whisper_engine/) |
 | Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
 | Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
+| UI shell, routes and build | [App.tsx](frontend/src/App.tsx), [navigation.ts](frontend/src/lib/navigation.ts), [vite.config.mts](frontend/vite.config.mts) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
 ## Verification and Privacy

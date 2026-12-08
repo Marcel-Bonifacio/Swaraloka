@@ -7,12 +7,14 @@ import type { MeetingSummary, SummaryProcessResponse } from '../../src/types';
 // Bun shares module mocks between test files; restore application modules after this suite.
 const originalPreferences = { ...await import('../../src/lib/summary-language-preferences') };
 const originalToast = { ...await import('sonner') };
+const originalNavigation = { ...await import('../../src/lib/navigation') };
 afterAll(() => {
   mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
   mock.module('sonner', () => originalToast);
+  mock.module('../../src/lib/navigation', () => originalNavigation);
 });
 
-mock.module('next/navigation', () => ({ usePathname: () => '/meeting-details', useRouter: () => ({}) }));
+mock.module('../../src/lib/navigation', () => ({ usePathname: () => '/meeting-details', useRouter: () => ({}) }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingState: () => ({ isRecording: false }) }));
 const notify = mock(() => {});
 mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));

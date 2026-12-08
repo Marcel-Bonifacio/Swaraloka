@@ -1,49 +1,42 @@
-'use client';
-
 interface ConfidenceIndicatorProps {
   confidence: number;
   showIndicator?: boolean;
 }
 
+/** Confidence bands used by the transcript views. */
+export function confidenceLabel(conf: number): string {
+  if (conf >= 0.8) return 'High confidence';
+  if (conf >= 0.7) return 'Good confidence';
+  if (conf >= 0.4) return 'Medium confidence';
+  return 'Low confidence';
+}
+
+/**
+ * Orange mark for segments the engine was unsure of. Confident segments get no mark (the
+ * transcript views render the indicator only below 0.7), so the rows stay monochrome.
+ */
+function confidenceColor(conf: number): string {
+  return conf >= 0.4 ? 'bg-warn/70' : 'bg-warn';
+}
+
+/** Small status mark showing how confident the transcription engine was for a segment. */
 export const ConfidenceIndicator: React.FC<ConfidenceIndicatorProps> = ({
   confidence,
   showIndicator = true,
 }) => {
-  // Don't render if preference is disabled
-  if (!showIndicator) {
-    return null;
-  }
+  if (!showIndicator) return null;
 
-  // Get color class based on confidence threshold
-  const getColorClass = (conf: number): string => {
-    if (conf >= 0.8) return 'bg-green-500'; // 80-100%: High confidence
-    if (conf >= 0.7) return 'bg-yellow-500'; // 70-79%: Good confidence
-    if (conf >= 0.4) return 'bg-orange-500'; // 40-79%: Medium confidence
-    return 'bg-red-500'; // Below 50%: Low confidence
-  };
-
-  // Get descriptive label for accessibility
-  const getConfidenceLabel = (conf: number): string => {
-    if (conf >= 0.8) return 'High confidence';
-    if (conf >= 0.7) return 'Good confidence';
-    if (conf >= 0.4) return 'Medium confidence';
-    return 'Low confidence';
-  };
-
-  const confidencePercent = (confidence * 100).toFixed(0);
-  const colorClass = getColorClass(confidence);
-  const label = getConfidenceLabel(confidence);
+  const percent = (confidence * 100).toFixed(0);
+  const label = confidenceLabel(confidence);
 
   return (
-    <div
-      className="flex items-center gap-1"
-      title={`${confidencePercent}% confidence - ${label}`}
-      aria-label={`Transcription confidence: ${confidencePercent}%`}
+    <span
+      className="inline-flex items-center"
+      title={`${label} (${percent}%)`}
+      aria-label={`Transcription confidence ${percent}%`}
+      role="img"
     >
-      <div
-        className={`w-2 h-2 rounded-full ${colorClass} transition-colors duration-200`}
-        role="status"
-      />
-    </div>
+      <span className={`size-1.5 rounded-full ${confidenceColor(confidence)}`} />
+    </span>
   );
 };

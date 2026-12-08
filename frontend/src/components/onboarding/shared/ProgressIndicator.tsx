@@ -1,68 +1,67 @@
 import React from 'react';
-import { Check, Lock, Download, CheckCircle2, BrainCircuit } from 'lucide-react';
+import { clsx } from 'clsx';
 
 interface ProgressIndicatorProps {
+  /** 1-based index of the current step. */
   current: number;
+  /** Number of steps. Ignored when `labels` is given. */
   total: number;
+  /** Step names, read by screen readers (the dots have no visible text). */
+  labels?: string[];
+  /** Called with a 1-based step index when a finished step's dot is clicked. Omit to make dots static. */
   onStepClick?: (step: number) => void;
+  className?: string;
 }
 
-const stepIcons = [
-  Lock,         // 1. Welcome
-  BrainCircuit, // 2. Setup Overview
-  Download,     // 3. Download Progress
-  // Step 4 (Permissions) doesn't need icon - auto-skipped on non-macOS
-];
-
-export function ProgressIndicator({ current, total, onStepClick }: ProgressIndicatorProps) {
-  const visibleSteps = Array.from({ length: total }, (_, i) => i + 1);
+/** Small page dots: the current step is a short --ink bar, other steps are faint dots. */
+export function ProgressIndicator({ current, total, labels, onStepClick, className }: ProgressIndicatorProps) {
+  const count = labels?.length ?? total;
+  const steps = Array.from({ length: count }, (_, i) => i + 1);
 
   return (
-    <div className="mb-8">
-      <div className="flex items-center justify-center gap-2">
-        {visibleSteps.map((step, index) => {
-          const isActive = step === current;
-          const isCompleted = step < current;
-          const isClickable = isCompleted && onStepClick;
-          const StepIcon = stepIcons[step - 1] || CheckCircle2;
+    <ol aria-label="Setup progress" className={clsx('flex items-center gap-1', className)}>
+      {steps.map((step, index) => {
+        const isActive = step === current;
+        const isCompleted = step < current;
+        const isClickable = isCompleted && !!onStepClick;
+        const label = labels?.[index] ?? `Step ${step}`;
+        const description = `Step ${step} of ${count}: ${label}`;
 
-          return (
-            <React.Fragment key={step}>
-              {/* Step Circle */}
+        const dot = (
+          <span
+            aria-hidden="true"
+            className={clsx(
+              'block h-1.5 rounded-full transition-all duration-150 ease-out',
+              isActive ? 'w-4 bg-ink' : 'w-1.5',
+              !isActive && (isCompleted ? 'bg-ink/40' : 'bg-ink/15'),
+            )}
+          />
+        );
+
+        return (
+          <li key={step} className="flex" aria-current={isActive ? 'step' : undefined}>
+            {isClickable ? (
               <button
-                onClick={() => isClickable && onStepClick(step)}
-                disabled={!isClickable}
-                className={`relative flex items-center justify-center transition-all duration-300 ${
-                  isCompleted
-                    ? 'w-7 h-7 bg-green-600 rounded-full'
-                    : isActive
-                      ? 'w-8 h-8 bg-gray-900 rounded-full'
-                      : 'w-6 h-6 bg-gray-300 rounded-full'
-                } ${isClickable ? 'cursor-pointer hover:scale-110 hover:shadow-md' : 'cursor-default'}`}
+                type="button"
+                onClick={() => onStepClick?.(step)}
+                aria-label={`Back to ${label}`}
+                title={`Back to ${label}`}
+                className="flex h-5 items-center rounded-full px-1 [&>span]:hover:bg-ink/70"
               >
-                {isCompleted ? (
-                  <Check className="w-4 h-4 text-white" />
-                ) : (
-                  <StepIcon
-                    className={`transition-all duration-300 ${
-                      isActive ? 'w-4 h-4 text-white' : 'w-3 h-3 text-gray-600'
-                    }`}
-                  />
-                )}
+                {dot}
               </button>
-
-              {/* Connector Line */}
-              {index < visibleSteps.length - 1 && (
-                <div
-                  className={`h-0.5 w-6 transition-all duration-300 ${
-                    isCompleted ? 'bg-green-600' : 'bg-gray-300'
-                  }`}
-                />
-              )}
-            </React.Fragment>
-          );
-        })}
-      </div>
-    </div>
+            ) : (
+              <span className="flex h-5 items-center px-1">
+                {dot}
+                <span className="sr-only">
+                  {description}
+                  {isCompleted ? ', done' : ''}
+                </span>
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

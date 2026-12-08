@@ -54,37 +54,37 @@ export interface TranscribeAudioRequest {
 export const MODEL_CONFIGS: Record<string, Partial<ModelInfo>> = {
   // Standard f16 models (full precision)
   'large-v3': {
-    description: 'Highest accuracy, best for important meetings. Slower processing.',
+    description: 'Most accurate. Slower.',
     size_mb: 2951,
     accuracy: 'High',
     speed: 'Slow'
   },
   'large-v3-turbo': {
-    description: 'Best accuracy with improved speed.',
+    description: 'High accuracy at a faster speed.',
     size_mb: 1549,
     accuracy: 'High',
     speed: 'Medium'
   },
   'medium': {
-    description: 'Balanced accuracy and speed. Good for most use cases.',
+    description: 'Balanced accuracy and speed.',
     size_mb: 1463,
     accuracy: 'High',
     speed: 'Slow'
   },
   'small': {
-    description: 'Fast processing with good quality. Great for quick transcription.',
+    description: 'Fast, with good accuracy.',
     size_mb: 466,
     accuracy: 'Good',
     speed: 'Medium'
   },
   'base': {
-    description: 'Good balance of speed and accuracy.',
+    description: 'Fast, with fair accuracy.',
     size_mb: 142,
     accuracy: 'Good',
     speed: 'Fast'
   },
   'tiny': {
-    description: 'Fastest processing, good for real-time use.',
+    description: 'Fastest. Lower accuracy.',
     size_mb: 39,
     accuracy: 'Decent',
     speed: 'Very Fast'
@@ -92,19 +92,19 @@ export const MODEL_CONFIGS: Record<string, Partial<ModelInfo>> = {
 
   // Q5_1 quantized models (balanced speed/accuracy, slightly better quality than Q5_0)
   'tiny-q5_1': {
-    description: 'Quantized tiny model, ~50% faster processing.',
+    description: 'Compressed tiny model. Faster.',
     size_mb: 31,
     accuracy: 'Decent',
     speed: 'Very Fast'
   },
   'base-q5_1': {
-    description: 'Quantized base model, good speed/accuracy balance.',
+    description: 'Compressed base model.',
     size_mb: 57,
     accuracy: 'Good',
     speed: 'Fast'
   },
   'small-q5_1': {
-    description: 'Quantized small model, faster than f16 version.',
+    description: 'Compressed small model. Faster than the full version.',
     size_mb: 181,
     accuracy: 'Good',
     speed: 'Fast'
@@ -112,19 +112,19 @@ export const MODEL_CONFIGS: Record<string, Partial<ModelInfo>> = {
 
   // Q5_0 quantized models (balanced speed/accuracy)
   'medium-q5_0': {
-    description: 'Quantized medium model, professional quality with better speed.',
+    description: 'Compressed medium model. High accuracy, faster.',
     size_mb: 514,
     accuracy: 'High',
     speed: 'Medium'
   },
   'large-v3-turbo-q5_0': {
-    description: 'Quantized large turbo model, best balance.',
+    description: 'Compressed large Turbo model.',
     size_mb: 547,
     accuracy: 'High',
     speed: 'Medium'
   },
   'large-v3-q5_0': {
-    description: 'Quantized large model, best balance of speed and accuracy.',
+    description: 'Compressed large model.',
     size_mb: 1031,
     accuracy: 'High',
     speed: 'Slow'
@@ -132,14 +132,6 @@ export const MODEL_CONFIGS: Record<string, Partial<ModelInfo>> = {
 };
 
 // Helper functions
-export function getModelIcon(accuracy: ModelAccuracy): string {
-  switch (accuracy) {
-    case 'High': return '🔥';
-    case 'Good': return '⚡';
-    case 'Decent': return '🚀';
-    default: return '📊';
-  }
-}
 
 export function getStatusColor(status: ModelStatus): string {
   if (status === 'Available') return 'green';
@@ -151,9 +143,9 @@ export function getStatusColor(status: ModelStatus): string {
 
 export function formatFileSize(sizeMb: number): string {
   if (sizeMb >= 1000) {
-    return `${(sizeMb / 1000).toFixed(1)}GB`;
+    return `${(sizeMb / 1000).toFixed(1)} GB`;
   }
-  return `${sizeMb}MB`;
+  return `${sizeMb} MB`;
 }
 
 // Helper function to get model type (f16, q5_1, q5_0, q4_0)
@@ -179,13 +171,13 @@ export function getModelPerformanceBadge(modelName: string): { label: string; co
   const type = getModelType(modelName);
   switch (type) {
     case 'f16':
-      return { label: 'Full Precision', color: 'blue' };
+      return { label: 'Full precision', color: 'gray' };
     case 'q5_1':
-      return { label: 'Balanced+', color: 'green' };
+      return { label: 'Compressed', color: 'gray' };
     case 'q5_0':
-      return { label: 'Balanced', color: 'green' };
+      return { label: 'Compressed', color: 'gray' };
     case 'q4_0':
-      return { label: 'Fast', color: 'orange' };
+      return { label: 'Compressed', color: 'gray' };
     default:
       return { label: 'Standard', color: 'gray' };
   }
@@ -193,23 +185,22 @@ export function getModelPerformanceBadge(modelName: string): { label: string; co
 
 // Helper function to get concise tagline for model (similar to Parakeet style)
 export function getModelTagline(modelName: string, speed: ProcessingSpeed, accuracy: ModelAccuracy): string {
-  const isQuantized = isQuantizedModel(modelName);
   const baseName = getModelBaseName(modelName);
 
-  // Speed prefix
+  // Speed suffix
   let speedText = '';
   switch (speed) {
     case 'Very Fast':
-      speedText = 'Real time';
+      speedText = 'real time';
       break;
     case 'Fast':
-      speedText = 'Fast processing';
+      speedText = 'fast';
       break;
     case 'Medium':
-      speedText = 'Moderate speed';
+      speedText = 'medium speed';
       break;
     case 'Slow':
-      speedText = 'Slower processing';
+      speedText = 'slower';
       break;
   }
 
@@ -218,28 +209,20 @@ export function getModelTagline(modelName: string, speed: ProcessingSpeed, accur
   if (baseName === 'large-v3') {
     featureText = 'Most accurate';
   } else if (baseName === 'large-v3-turbo') {
-    featureText = 'Best accuracy with speed';
+    featureText = 'High accuracy';
   } else if (baseName === 'medium') {
-    featureText = accuracy === 'High' ? 'Professional quality' : 'Balanced quality';
+    featureText = accuracy === 'High' ? 'High accuracy' : 'Balanced accuracy';
   } else if (baseName === 'small') {
     featureText = 'Good accuracy';
   } else if (baseName === 'base') {
-    featureText = 'Balanced quality';
+    featureText = 'Fair accuracy';
   } else if (baseName === 'tiny') {
-    featureText = 'Fastest option';
+    featureText = 'Lowest accuracy';
   }
 
-  // Add quantization note if applicable
-  if (isQuantized) {
-    const quantType = getModelType(modelName);
-    if (quantType === 'q5_0') {
-      featureText += ', optimized';
-    } else if (quantType === 'q4_0') {
-      featureText += ', ultra fast';
-    }
-  }
-
-  return `${speedText} • ${featureText}`;
+  // The quantization shows as its own label (getModelPerformanceBadge), so it is not repeated here.
+  if (!featureText) return speedText ? speedText.charAt(0).toUpperCase() + speedText.slice(1) : '';
+  return speedText ? `${featureText}, ${speedText}` : featureText;
 }
 
 // Group models by their base name for better UI organization

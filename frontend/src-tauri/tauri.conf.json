@@ -15,10 +15,11 @@
                 "title": "Swaraloka",
                 "width": 1100,
                 "height": 700,
+                "minWidth": 800,
+                "minHeight": 560,
                 "preventOverflow": true,
                 "resizable": true,
                 "fullscreen": false,
-                "theme": "Light",
                 "decorations": true
             }
         ],
@@ -28,7 +29,14 @@
                 "default-src": "'self'",
                 "style-src": "'self' 'unsafe-inline'",
                 "img-src": "'self' data:",
-                "connect-src": "'self' http://localhost:11434"
+                "connect-src": "'self' ipc: http://ipc.localhost http://localhost:11434"
+            },
+            "devCsp": {
+                "default-src": "'self'",
+                "script-src": "'self' 'unsafe-inline'",
+                "style-src": "'self' 'unsafe-inline'",
+                "img-src": "'self' data:",
+                "connect-src": "'self' ipc: http://ipc.localhost http://localhost:11434 ws://localhost:3118 http://localhost:3118"
             },
             "capabilities": [
                 {
@@ -57,7 +65,7 @@
     "bundle": {
         "active": true,
         "shortDescription": "Lightweight, private, local-first meeting notes",
-        "longDescription": "Swaraloka is a lightweight, private, local-first meeting assistant. Record meetings, transcribe audio on your device and create summaries with local models or an AI provider you choose. No telemetry and no account. Your recordings and transcripts stay on your device.",
+        "longDescription": "Swaraloka is a lightweight, private, local-first meeting assistant. Record meetings, transcribe audio on your device and create summaries with a local model or a provider you choose. No telemetry and no account. Your recordings and transcripts stay on your device.",
         "category": "Productivity",
         "publisher": "Swaraloka contributors",
         "homepage": "https://github.com/Marcel-Bonifacio/swaraloka",
@@ -71,14 +79,11 @@
         ],
         "createUpdaterArtifacts": false,
         "icon": [
-            "icons/icon.png",
-            "icons/icon_512x512.png",
-            "icons/icon_256x256.png",
-            "icons/128x128.png",
             "icons/32x32.png",
-            "icons/icon_16x16.png",
-            "icons/app_icon.icns",
-            "icons/app_icon.ico"
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+            "icons/icon.icns",
+            "icons/icon.ico"
         ],
         "resources": [
             "templates/*.json"

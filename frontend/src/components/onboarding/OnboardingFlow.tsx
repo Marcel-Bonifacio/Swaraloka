@@ -1,48 +1,54 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { useOnboarding } from '@/contexts/OnboardingContext';
-import {
-  WelcomeStep,
-  PermissionsStep,
-  DownloadProgressStep,
-  SetupOverviewStep,
-} from './steps';
+import { OnboardingFinishProvider, OnboardingReady, useOnboardingFinish } from './OnboardingFinish';
+import { isMacPlatform } from './platform';
+import { WelcomeStep, PermissionsStep, DownloadProgressStep, SetupOverviewStep } from './steps';
 
 interface OnboardingFlowProps {
+  /**
+   * Kept for the App contract. Onboarding finishes inside the steps
+   * (`completeOnboarding()` followed by `window.location.reload()`), not through this callback.
+   */
   onComplete: () => void;
 }
 
-export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
+// Onboarding steps (from OnboardingContext.currentStep):
+// 1 Welcome, 2 Setup Overview, 3 Download Progress (Parakeet + summary model),
+// 4 Permissions (macOS only). The last step shows the "You're ready." screen (OnboardingReady)
+// before finishing; on other platforms that is step 3.
+export function OnboardingFlow(_props: OnboardingFlowProps) {
+  return (
+    <OnboardingFinishProvider>
+      <OnboardingSteps />
+    </OnboardingFinishProvider>
+  );
+}
+
+function OnboardingSteps() {
   const { currentStep } = useOnboarding();
-  const [isMac, setIsMac] = React.useState(false);
+  const { finishing } = useOnboardingFinish();
+  const isMac = isMacPlatform();
 
-  useEffect(() => {
-    // Check if running on macOS
-    const checkPlatform = async () => {
-      try {
-        // Dynamic import to avoid SSR issues if any
-        const { platform } = await import('@tauri-apps/plugin-os');
-        setIsMac(platform() === 'macos');
-      } catch (e) {
-        console.error('Failed to detect platform:', e);
-        // Fallback
-        setIsMac(navigator.userAgent.includes('Mac'));
-      }
-    };
-    checkPlatform();
-  }, []);
-
-  // 4-Step Onboarding Flow (System-Recommended Models):
-  // Step 1: Welcome - Introduce Swaraloka features
-  // Step 2: Setup Overview - Database initialization + show recommended downloads
-  // Step 3: Download Progress - Download Parakeet + Summary Model (auto-selected based on platform/RAM)
-  // Step 4: Permissions - Request mic + system audio (macOS only)
+  let step: React.ReactNode = null;
+  if (currentStep === 1) step = <WelcomeStep />;
+  else if (currentStep === 2) step = <SetupOverviewStep />;
+  else if (currentStep === 3) step = <DownloadProgressStep />;
+  else if (currentStep === 4) {
+    // Permissions is macOS only. Elsewhere step 4 is never reached through the UI;
+    // if a saved status points there, show the download step (which finishes setup) instead of a blank window.
+    step = isMac ? <PermissionsStep /> : <DownloadProgressStep />;
+  }
 
   return (
     <div className="onboarding-flow">
-      {currentStep === 1 && <WelcomeStep />}
-      {currentStep === 2 && <SetupOverviewStep />}
-      {currentStep === 3 && <DownloadProgressStep />}
-      {currentStep === 4 && isMac && <PermissionsStep />}
+      {/* The step stays mounted while finishing so its state survives if completion fails. */}
+      <div hidden={finishing}>{step}</div>
+      {finishing && <ReadyScreen />}
     </div>
   );
+}
+
+/** Shown while onboarding completes and the window reloads: the done screen with a busy button. */
+function ReadyScreen() {
+  return <OnboardingReady starting onStart={() => {}} />;
 }

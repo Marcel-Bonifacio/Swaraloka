@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="752 210 496 496" width="496" height="496" role="img" aria-label="Swaraloka">
+  <style>g{stroke:#1D1D1F}@media (prefers-color-scheme:dark){g{stroke:#F5F5F7}}</style>
+  <defs><mask id="sw-cut" maskUnits="userSpaceOnUse" x="752" y="210" width="496" height="496"><rect x="752" y="210" width="496" height="496" fill="#fff"/><path d="M772.1 450C774 496 828 550 880 545C940 540 960 500 1000 458C1040 416 1060 376 1120 371C1172 366 1226 420 1227.9 466" fill="none" stroke="#000" stroke-width="52" stroke-linecap="round"/></mask></defs>
+  <g mask="url(#sw-cut)" stroke-width="23" stroke-linecap="round" fill="none"><path d="M818 446V459M864 416V478M909 374V496M955 334V585M1000 292V624M1045 331V582M1091 420V542M1136 438V500M1182 458V470"/></g><g fill="none" stroke-width="24" stroke-linecap="round"><path d="M1212.9 376.3A228 228 0 0 0 772.1 450"/><path d="M1227.9 466A228 228 0 0 1 787.1 539.7"/><path d="M772.1 450C774 496 828 550 880 545C940 540 960 500 1000 458C1040 416 1060 376 1120 371C1172 366 1226 420 1227.9 466"/></g>
+</svg>

@@ -5,7 +5,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::{
     database::{
-        models::MeetingModel,
+        models::{DateTimeUtc, MeetingModel},
         repositories::{
             meeting::MeetingsRepository, setting::SettingsRepository,
             transcript::TranscriptsRepository,
@@ -26,6 +26,8 @@ pub struct ApiResponse<T> {
 pub struct Meeting {
     pub id: String,
     pub title: String,
+    /// Creation time (RFC 3339), used by the UI to group meetings by day.
+    pub created_at: DateTimeUtc,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -205,6 +207,7 @@ pub async fn api_get_meetings<R: Runtime>(
                 .map(|m| Meeting {
                     id: m.id,
                     title: m.title,
+                    created_at: m.created_at,
                 })
                 .collect();
             Ok(result)

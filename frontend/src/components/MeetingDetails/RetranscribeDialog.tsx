@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { RefreshCw, Globe, Loader2, AlertCircle, CheckCircle2, X, Cpu } from 'lucide-react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -9,6 +8,8 @@ import {
   DialogTitle,
 } from '../ui/dialog';
 import { Button } from '../ui/button';
+import { Progress } from '../ui/progress';
+import { SettingsGroup, SettingsRow } from '../molecules/settings-section';
 import {
   Select,
   SelectContent,
@@ -146,9 +147,8 @@ export function RetranscribeDialog({
         async (event) => {
           if (event.payload.meeting_id === meetingId) {
             setIsProcessing(false);
-            toast.success(
-              `Retranscription complete! ${event.payload.segments_count} segments created.`
-            );
+            const count = event.payload.segments_count;
+            toast.success(`Transcript updated: ${count} ${count === 1 ? 'segment' : 'segments'}.`);
             onCompleteRef.current?.();
             onOpenChangeRef.current(false);
           }
@@ -189,7 +189,7 @@ export function RetranscribeDialog({
 
   const handleStartRetranscription = async () => {
     if (!meetingFolderPath) {
-      setError('Meeting folder path not available');
+      setError("Couldn't find the recording folder.");
       return;
     }
 
@@ -219,7 +219,7 @@ export function RetranscribeDialog({
         await invoke('cancel_retranscription_command');
         setIsProcessing(false);
         setProgress(null);
-        toast.info('Retranscription cancelled');
+        toast.info('Re-transcription cancelled.');
       } catch (err) {
         console.error('Failed to cancel retranscription:', err);
       }
@@ -247,154 +247,111 @@ export function RetranscribeDialog({
     }
   };
 
+  const title = isProcessing ? 'Re-transcribing…' : error ? "Couldn't re-transcribe" : 'Re-transcribe meeting';
+  const description = isProcessing
+    ? progress?.message || 'Reading the recording…'
+    : error
+      ? null
+      : 'Transcribe the recording again, for example with another language or model.';
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[450px]"
+        className="max-w-[560px]"
+        showCloseButton={false}
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            {isProcessing ? (
-              <>
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                Retranscribing...
-              </>
-            ) : error ? (
-              <>
-                <AlertCircle className="h-5 w-5 text-red-600" />
-                Retranscription Failed
-              </>
-            ) : (
-              <>
-                <RefreshCw className="h-5 w-5 text-blue-600" />
-                Retranscribe Meeting
-              </>
-            )}
-          </DialogTitle>
-          <DialogDescription>
-            {isProcessing
-              ? progress?.message || 'Processing audio...'
-              : error
-                ? 'An error occurred during retranscription'
-                : 'Re-process the audio with different language settings'}
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
-          {!isProcessing && !error && (
-            !isParakeetModel ? (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <Globe className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">Language</span>
-                </div>
-                <Select value={selectedLang} onValueChange={setSelectedLang}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Select language" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-60">
-                    {LANGUAGES.map((lang) => (
-                      <SelectItem key={lang.code} value={lang.code}>
-                        {lang.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  Select a specific language to improve accuracy, or use auto-detect
-                </p>
-              </div>
+        {!isProcessing && !error && (
+          <SettingsGroup className="my-2">
+            {!isParakeetModel ? (
+              <SettingsRow
+                label="Language"
+                htmlFor="retranscribe-language"
+                control={
+                  <Select value={selectedLang} onValueChange={setSelectedLang}>
+                    <SelectTrigger id="retranscribe-language" className="w-[220px]">
+                      <SelectValue placeholder="Language" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      {LANGUAGES.map((lang) => (
+                        <SelectItem key={lang.code} value={lang.code}>
+                          {lang.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                }
+              />
             ) : (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <Globe className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">Language</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Language selection isn't supported for Parakeet. It always uses automatic detection.
-                </p>
-              </div>
-            )
-          )}
+              <SettingsRow label="Language" value="Detected by Parakeet" />
+            )}
 
-          {!isProcessing && !error && availableModels.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <Cpu className="h-4 w-4 text-muted-foreground" />
-                <span className="text-sm font-medium">Model</span>
-              </div>
-              <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder={loadingModels ? "Loading models..." : "Select model"} />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableModels.map((model) => (
-                    <SelectItem key={`${model.provider}:${model.name}`} value={`${model.provider}:${model.name}`}>
-                      {model.displayName} ({Math.round(model.size_mb)} MB)
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Choose a transcription model
-              </p>
-            </div>
-          )}
+            {availableModels.length > 0 && (
+              <SettingsRow
+                label="Model"
+                htmlFor="retranscribe-model"
+                control={
+                  <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
+                    <SelectTrigger id="retranscribe-model" className="w-[220px]">
+                      <SelectValue placeholder={loadingModels ? 'Loading models…' : 'Model'} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableModels.map((model) => (
+                        <SelectItem key={`${model.provider}:${model.name}`} value={`${model.provider}:${model.name}`}>
+                          {`${model.displayName} · ${Math.round(model.size_mb)} MB`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                }
+              />
+            )}
+          </SettingsGroup>
+        )}
 
-          {isProcessing && progress && (
-            <div className="space-y-2">
-              <div className="relative">
-                <div className="w-full bg-gray-200 rounded-full h-3">
-                  <div
-                    className="bg-blue-600 h-3 rounded-full transition-all duration-300 ease-out"
-                    style={{ width: `${Math.min(progress.progress_percentage, 100)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-xs text-gray-600 mt-1">
-                  <span>{progress.stage}</span>
-                  <span>{Math.round(progress.progress_percentage)}%</span>
-                </div>
+        {isProcessing && (
+          <div className="my-2 space-y-2">
+            <Progress value={progress ? progress.progress_percentage : null} label="Re-transcription progress" />
+            {progress && (
+              <div className="flex justify-between gap-4 text-small text-muted">
+                <span className="truncate">{progress.stage}</span>
+                <span className="tabular-nums">{Math.round(progress.progress_percentage)}%</span>
               </div>
-              <p className="text-sm text-muted-foreground text-center">
-                {progress.message}
-              </p>
-            </div>
-          )}
+            )}
+          </div>
+        )}
 
-          {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-              <p className="text-sm text-red-800">{error}</p>
-            </div>
-          )}
-        </div>
+        {error && (
+          <p role="alert" className="text-body text-rec">
+            {error}
+          </p>
+        )}
 
         <DialogFooter>
           {!isProcessing && !error && (
             <>
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
+              <Button variant="secondary" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button
-                onClick={handleStartRetranscription}
-                className="bg-blue-600 hover:bg-blue-700"
-                disabled={!meetingFolderPath}
-              >
-                <RefreshCw className="h-4 w-4 mr-2" />
-                Start Retranscription
+              <Button onClick={handleStartRetranscription} disabled={!meetingFolderPath}>
+                Re-transcribe
               </Button>
             </>
           )}
           {isProcessing && (
-            <Button variant="outline" onClick={handleCancel}>
-              <X className="h-4 w-4 mr-2" />
+            <Button variant="secondary" onClick={handleCancel}>
               Cancel
             </Button>
           )}
           {error && (
             <>
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
+              <Button variant="secondary" onClick={() => onOpenChange(false)}>
                 Close
               </Button>
               <Button
@@ -402,9 +359,8 @@ export function RetranscribeDialog({
                   setError(null);
                   setProgress(null);
                 }}
-                variant="outline"
               >
-                Try Again
+                Try again
               </Button>
             </>
           )}

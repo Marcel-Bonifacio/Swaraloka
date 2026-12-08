@@ -1,7 +1,5 @@
-'use client';
-
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter } from '@/lib/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import type { SummaryProcessResponse } from '@/types';
@@ -16,6 +14,18 @@ interface SidebarItem {
 export interface CurrentMeeting {
   id: string;
   title: string;
+  /** Creation time (ISO 8601) when the backend includes it in `api_get_meetings`. */
+  createdAt?: string;
+}
+
+const COLLAPSED_STORAGE_KEY = 'swaraloka.sidebarCollapsed';
+
+function readCollapsedPreference(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage?.getItem(COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
 }
 
 // Search result type for transcript search
@@ -70,13 +80,15 @@ export const useSidebar = () => {
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [currentMeeting, setCurrentMeeting] = useState<CurrentMeeting | null>({ id: 'intro-call', title: '+ New Call' });
-  const [isCollapsed, setIsCollapsed] = useState(true);
+  // Expanded by default (the meeting list is the main way to reach meetings); the choice is remembered.
+  const [isCollapsed, setIsCollapsed] = useState(readCollapsedPreference);
   const [meetings, setMeetings] = useState<CurrentMeeting[]>([]);
   const [sidebarItems, setSidebarItems] = useState<SidebarItem[]>([]);
   const [isMeetingActive, setIsMeetingActive] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const summaryPollsRef = React.useRef(new Map<string, SummaryPoll>());
+  const searchSeqRef = React.useRef(0);
 
   // Use recording state from RecordingStateContext (single source of truth)
   const { isRecording } = useRecordingState();
@@ -87,10 +99,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   // Extract fetchMeetings as a reusable function
   const fetchMeetings = React.useCallback(async () => {
     try {
-      const meetings = await invoke('api_get_meetings') as Array<{ id: string, title: string }>;
-      const transformedMeetings = meetings.map((meeting: any) => ({
+      const meetings = await invoke('api_get_meetings') as Array<{ id: string, title: string, created_at?: unknown }>;
+      const transformedMeetings: CurrentMeeting[] = meetings.map((meeting: any) => ({
         id: meeting.id,
-        title: meeting.title
+        title: meeting.title,
+        ...(typeof meeting.created_at === 'string' ? { createdAt: meeting.created_at } : {}),
       }));
       setMeetings(transformedMeetings);
     } catch (error) {
@@ -106,7 +119,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const baseItems: SidebarItem[] = [
     {
       id: 'meetings',
-      title: 'Meeting Notes',
+      title: 'Meetings',
       type: 'folder' as const,
       children: [
         ...meetings.map(meeting => ({ id: meeting.id, title: meeting.title, type: 'file' as const }))
@@ -115,7 +128,13 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   ];
 
   const toggleCollapse = () => {
-    setIsCollapsed(!isCollapsed);
+    const next = !isCollapsed;
+    setIsCollapsed(next);
+    try {
+      window.localStorage?.setItem(COLLAPSED_STORAGE_KEY, String(next));
+    } catch {
+      // Storage unavailable: the choice lasts for this session only.
+    }
   };
 
   // Update current meeting when on home page
@@ -151,8 +170,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
   // Function to search through meeting transcripts
   const searchTranscripts = async (query: string) => {
+    // Only the latest query may update the results; a slow earlier response is ignored.
+    const seq = ++searchSeqRef.current;
     if (!query.trim()) {
       setSearchResults([]);
+      setIsSearching(false);
       return;
     }
 
@@ -160,12 +182,12 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       setIsSearching(true);
 
       const results = await invoke('api_search_transcripts', { query }) as TranscriptSearchResult[];
-      setSearchResults(results);
+      if (seq === searchSeqRef.current) setSearchResults(results);
     } catch (error) {
       console.error('Error searching transcripts:', error);
-      setSearchResults([]);
+      if (seq === searchSeqRef.current) setSearchResults([]);
     } finally {
-      setIsSearching(false);
+      if (seq === searchSeqRef.current) setIsSearching(false);
     }
   };
 
@@ -203,7 +225,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
             start: processId,
             end: null,
             data: null,
-            error: 'Summary generation timed out after 15 minutes. Please try again or check your model configuration.',
+            error: "Couldn't create the summary within 15 minutes. Try again, or choose another summary model in Settings.",
           });
           if (summaryPollsRef.current.get(meetingId) === entry) {
             stopSummaryPolling(meetingId, processId);
@@ -240,7 +262,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
             start: processId,
             end: null,
             data: null,
-            error: error instanceof Error ? error.message : 'Unknown error',
+            error: error instanceof Error ? error.message : "Couldn't check the summary.",
           });
         } catch (callbackError) {
           console.error('Failed to handle summary polling error:', callbackError);

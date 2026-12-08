@@ -1,26 +1,16 @@
-"use client"
+import { forwardRef, type LabelHTMLAttributes } from 'react';
+import { clsx } from 'clsx';
 
-import * as React from "react"
-import * as LabelPrimitive from "@radix-ui/react-label"
-import { cva, type VariantProps } from "class-variance-authority"
+export type LabelProps = LabelHTMLAttributes<HTMLLabelElement>;
 
-import { cn } from "@/lib/utils"
+export const Label = forwardRef<HTMLLabelElement, LabelProps>(function Label({ className, ...props }, ref) {
+  return (
+    <label
+      ref={ref}
+      className={clsx('text-footnote font-medium text-ink select-none', className)}
+      {...props}
+    />
+  );
+});
 
-const labelVariants = cva(
-  "text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-)
-
-const Label = React.forwardRef<
-  React.ElementRef<typeof LabelPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root> &
-    VariantProps<typeof labelVariants>
->(({ className, ...props }, ref) => (
-  <LabelPrimitive.Root
-    ref={ref}
-    className={cn(labelVariants(), className)}
-    {...props}
-  />
-))
-Label.displayName = LabelPrimitive.Root.displayName
-
-export { Label }
+export default Label;

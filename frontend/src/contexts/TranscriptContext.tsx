@@ -1,12 +1,12 @@
-'use client';
-
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode, MutableRefObject } from 'react';
 import { Transcript, TranscriptUpdate } from '@/types';
 import { toast } from 'sonner';
 import { useRecordingState } from './RecordingStateContext';
 import { transcriptService } from '@/services/transcriptService';
 import { recordingService } from '@/services/recordingService';
+import { displayTitleFor } from '@/lib/meetingTitle';
 import { indexedDBService } from '@/services/indexedDBService';
+import { invoke } from '@tauri-apps/api/core';
 
 interface TranscriptContextType {
   transcripts: Transcript[];
@@ -103,7 +103,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             console.log('[Recording Started] 💾 IndexedDB meeting ID stored:', meetingId);
 
             // Get meeting name
-            const meetingName = await recordingService.getRecordingMeetingName();
+            const meetingName = displayTitleFor(await recordingService.getRecordingMeetingName());
 
             // Use a better fallback that matches the backend's naming pattern
             const effectiveTitle = meetingName || `Meeting ${new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-')}`;
@@ -125,7 +125,6 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             // Fetch folder path from backend and update metadata
             // This ensures folder path is persisted even if app crashes
             try {
-              const { invoke } = await import('@tauri-apps/api/core');
               const folderPath = await invoke<string>('get_meeting_folder_path');
               if (folderPath) {
                 const metadata = await indexedDBService.getMeetingMetadata(meetingId);
@@ -289,7 +288,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           const now = Date.now();
           console.log('🎯 MAIN LISTENER: Received transcript update:', {
             sequence_id: update.sequence_id,
-            text: update.text.substring(0, 50) + '...',
+            text_length: update.text.length,
             timestamp: update.timestamp,
             is_partial: update.is_partial,
             received_at: new Date(now).toISOString(),
@@ -338,7 +337,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         console.log('✅ MAIN transcript listener setup complete');
       } catch (error) {
         console.error('❌ Failed to setup MAIN transcript listener:', error);
-        alert('Failed to setup transcript listener. Check console for details.');
+        alert("Couldn't start the live transcript. Restart Swaraloka.");
       }
     };
 
@@ -389,7 +388,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           console.log('[Reload Sync] ✅ Transcript history synced successfully');
 
           // Fetch meeting name from backend
-          const meetingName = await recordingService.getRecordingMeetingName();
+          const meetingName = displayTitleFor(await recordingService.getRecordingMeetingName());
           if (meetingName) {
             console.log('[Reload Sync] Retrieved meeting name:', meetingName);
             setMeetingTitle(meetingName);
@@ -434,7 +433,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         t => t.text === update.text && t.timestamp === update.timestamp
       );
       if (exists) {
-        console.log('🚫 Duplicate transcript detected, skipping:', update.text.substring(0, 30) + '...');
+        console.log('🚫 Duplicate transcript detected, skipping sequence_id:', update.sequence_id);
         return prev;
       }
 
@@ -469,7 +468,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       .join('\n');
     navigator.clipboard.writeText(fullTranscript);
 
-    toast.success("Transcript copied to clipboard");
+    toast.success('Transcript copied.');
   }, [transcripts]);
 
   // Force flush buffer (for final transcript processing)

@@ -1,847 +1,576 @@
-'use client';
-
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { ChevronDown, ChevronRight, File, Settings, ChevronLeftCircle, ChevronRightCircle, Calendar, StickyNote, Home, Trash2, Mic, Square, Plus, Search, Pencil, NotebookPen, SearchIcon, X, Upload } from 'lucide-react';
-import { useRouter, usePathname } from 'next/navigation';
-import { useSidebar } from './SidebarProvider';
-import type { CurrentMeeting } from '@/components/Sidebar/SidebarProvider';
-import { ConfirmationModal } from '../ConfirmationModel/confirmation-modal';
-import { ModelConfig } from '@/components/ModelSettingsModal';
-import { SettingTabs } from '../SettingTabs';
-import { TranscriptModelProps } from '@/components/TranscriptSettings';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { clsx } from 'clsx';
 import { invoke } from '@tauri-apps/api/core';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { toast } from 'sonner';
+import { Mic, PanelLeftClose, PanelLeftOpen, Search, Settings, Upload, X } from 'lucide-react';
+import { useRouter, usePathname } from '@/lib/navigation';
+import { useSidebar, type CurrentMeeting } from './SidebarProvider';
+import { groupMeetings, meetingTimeLabel, formatElapsed } from './groupMeetings';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { useConfig } from '@/contexts/ConfigContext';
-
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { VisuallyHidden } from "@/components/ui/visually-hidden"
-
-import { MessageToast } from '../MessageToast';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
+import { Input, SearchInput } from '@/components/ui/input';
+import { Kbd } from '@/components/ui/kbd';
+import { Label } from '@/components/ui/label';
+import { MenuItem, MoreMenu } from '@/components/ui/menu';
+import { Spinner } from '@/components/ui/spinner';
 import Logo from '../Logo';
-import FeedbackLink from '../FeedbackLink';
-import { ComplianceNotification } from '../ComplianceNotification';
-import { Input } from '../ui/input';
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../ui/input-group';
+import { shouldFocusSearchOnSlash } from '@/lib/utils';
 
-interface SidebarItem {
-  id: string;
-  title: string;
-  type: 'folder' | 'file';
-  children?: SidebarItem[];
+/** Sidebar widths in px (spec: 248 expanded, 64 collapsed). */
+export const SIDEBAR_WIDTH = 248;
+export const SIDEBAR_COLLAPSED_WIDTH = 64;
+
+const INTRO_MEETING: CurrentMeeting = { id: 'intro-call', title: '+ New Call' };
+
+/** Wraps a collapsed-rail control in a tooltip that names it (the control has the same aria-label). */
+function RailTooltip({
+  label,
+  side = 'right',
+  children,
+}: {
+  label: string;
+  side?: 'right' | 'bottom';
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side={side}>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
-const Sidebar: React.FC = () => {
+/** A sidebar row (Import audio, Settings): icon and label, or an icon with a tooltip when collapsed. */
+function SidebarButton({
+  icon,
+  label,
+  collapsed,
+  active = false,
+  onClick,
+  disabled,
+}: {
+  icon: ReactNode;
+  label: string;
+  collapsed: boolean;
+  active?: boolean;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  const button = (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={collapsed ? label : undefined}
+      aria-current={active ? 'page' : undefined}
+      className={clsx(
+        'flex items-center gap-2.5 rounded-control text-body text-ink transition-colors duration-150 ease-out',
+        'disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0',
+        collapsed ? 'size-10 justify-center' : 'h-8 w-full px-2.5',
+        active ? 'bg-bg font-medium dark:bg-subtle' : 'hover:bg-fill',
+      )}
+    >
+      {icon}
+      {!collapsed && <span className="truncate">{label}</span>}
+    </button>
+  );
+  return collapsed ? <RailTooltip label={label}>{button}</RailTooltip> : button;
+}
+
+/**
+ * The black pill "New recording". While recording: a red dot, "Recording" (or "Paused") and the
+ * elapsed time; a click returns to the recorder. While stopping: "Saving…".
+ */
+function RecordButton({ collapsed }: { collapsed: boolean }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { handleRecordingToggle } = useSidebar();
+  const { isRecording, isPaused, activeDuration, isStartingRecording, isStopping, isProcessing, isSaving } =
+    useRecordingState();
+  const isFinishing = !isRecording && (isStopping || isProcessing || isSaving);
+
+  let label: string;
+  let content: ReactNode;
+  let onClick: () => void;
+  let disabled = false;
+
+  if (isRecording) {
+    const elapsed = formatElapsed(activeDuration);
+    const state = isPaused ? 'Paused' : 'Recording';
+    label = `${state}, ${elapsed}. Show recorder`;
+    onClick = () => {
+      // Recording controls live on Home; Stop and Pause are there (and in the tray).
+      if (pathname !== '/') router.push('/');
+    };
+    content = (
+      <>
+        <span
+          aria-hidden="true"
+          className={clsx('size-2 shrink-0 rounded-full', isPaused ? 'bg-on-brand/50' : 'rec-pulse bg-rec')}
+        />
+        {!collapsed && <span className="truncate">{state}</span>}
+        {!collapsed && <span className="ml-auto tabular-nums">{elapsed}</span>}
+      </>
+    );
+  } else if (isStartingRecording || isFinishing) {
+    label = isStartingRecording ? 'Starting…' : 'Saving…';
+    disabled = true;
+    onClick = () => {};
+    content = (
+      <>
+        <Spinner size={14} className="text-current" />
+        {!collapsed && <span className="truncate">{label}</span>}
+      </>
+    );
+  } else {
+    label = 'New recording';
+    onClick = handleRecordingToggle;
+    content = (
+      <>
+        <Mic aria-hidden="true" className="size-4 shrink-0" />
+        {!collapsed && <span className="truncate">New recording</span>}
+      </>
+    );
+  }
+
+  const button = (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={collapsed || isRecording ? label : undefined}
+      aria-busy={disabled || undefined}
+      className={clsx(
+        'flex shrink-0 items-center gap-2 rounded-full bg-brand text-body font-medium text-on-brand',
+        'transition-colors duration-150 ease-out hover:bg-brand-2 active:opacity-80',
+        'disabled:cursor-default disabled:hover:bg-brand',
+        collapsed ? 'size-10 justify-center' : 'h-10 w-full px-4',
+      )}
+    >
+      {content}
+    </button>
+  );
+
+  return collapsed ? <RailTooltip label={label}>{button}</RailTooltip> : button;
+}
+
+function MeetingRow({
+  meeting,
+  active,
+  match,
+  onOpen,
+  onRename,
+  onDelete,
+}: {
+  meeting: CurrentMeeting;
+  active: boolean;
+  match?: string;
+  onOpen: () => void;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const time = meetingTimeLabel(meeting.createdAt);
+  return (
+    <li
+      className={clsx(
+        'group relative rounded-control transition-colors duration-150 ease-out',
+        active ? 'bg-bg dark:bg-subtle' : 'hover:bg-fill',
+      )}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={active ? 'page' : undefined}
+        className="flex w-full min-w-0 flex-col rounded-control px-2.5 py-1.5 text-left"
+      >
+        <span className="flex w-full min-w-0 items-baseline gap-2">
+          <span className={clsx('min-w-0 flex-1 truncate text-body text-ink', active && 'font-medium')}>
+            {meeting.title || 'Untitled'}
+          </span>
+          {/* Reserves room for the More button, which replaces the time on hover. */}
+          <span
+            className={clsx(
+              'min-w-7 shrink-0 text-right text-small text-muted tabular-nums transition-opacity duration-150 ease-out',
+              'group-hover:opacity-0 group-focus-within:opacity-0',
+              menuOpen && 'opacity-0',
+            )}
+          >
+            {time}
+          </span>
+        </span>
+        {match && <span className="mt-0.5 line-clamp-2 text-small text-muted">{match}</span>}
+      </button>
+      <div
+        className={clsx(
+          'absolute right-0.5 top-0.5 transition-opacity duration-150 ease-out',
+          'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+          menuOpen && 'opacity-100',
+        )}
+      >
+        <MoreMenu size="sm" open={menuOpen} onOpenChange={setMenuOpen} className="min-w-[160px]">
+          <MenuItem onSelect={onRename}>Rename…</MenuItem>
+          <MenuItem destructive onSelect={onDelete}>
+            Delete…
+          </MenuItem>
+        </MoreMenu>
+      </div>
+    </li>
+  );
+}
+
+/** Body of the rename dialog; mounted only while the dialog is open so the text is selected on open. */
+function RenameForm({
+  initialTitle,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  initialTitle: string;
+  busy: boolean;
+  onSave: (title: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initialTitle);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave(value);
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>Rename meeting</DialogTitle>
+      </DialogHeader>
+      <div className="grid gap-1.5">
+        <Label htmlFor="meeting-title">Title</Label>
+        <Input
+          ref={inputRef}
+          id="meeting-title"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder="Untitled"
+          disabled={busy}
+        />
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="secondary" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy || !value.trim()} aria-busy={busy || undefined}>
+          {busy ? <Spinner size={14} className="text-current" /> : null}
+          Save
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+export default function Sidebar() {
   const router = useRouter();
   const pathname = usePathname();
   const {
     currentMeeting,
     setCurrentMeeting,
-    sidebarItems,
     isCollapsed,
     toggleCollapse,
-    handleRecordingToggle,
     searchTranscripts,
     searchResults,
     isSearching,
     meetings,
     setMeetings,
   } = useSidebar();
-
-  // Get recording state from RecordingStateContext (single source of truth)
-  const { isRecording } = useRecordingState();
   const { openImportDialog } = useImportDialog();
   const { betaFeatures } = useConfig();
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['meetings']));
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [showModelSettings, setShowModelSettings] = useState(false);
-  const [modelConfig, setModelConfig] = useState<ModelConfig>({
-    provider: 'ollama',
-    model: '',
-    whisperModel: '',
-    apiKey: null,
-    ollamaEndpoint: null
-  });
-  const [transcriptModelConfig, setTranscriptModelConfig] = useState<TranscriptModelProps>({
-    provider: 'parakeet',
-    model: 'parakeet-tdt-0.6b-v3-int8',
-  });
-  const [settingsSaveSuccess, setSettingsSaveSuccess] = useState<boolean | null>(null);
 
-  // State for edit modal
-  const [editModalState, setEditModalState] = useState<{ isOpen: boolean; meetingId: string | null; currentTitle: string }>({
-    isOpen: false,
-    meetingId: null,
-    currentTitle: ''
-  });
-  const [editingTitle, setEditingTitle] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const focusSearchAfterExpand = useRef(false);
+  const [renameTarget, setRenameTarget] = useState<CurrentMeeting | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<CurrentMeeting | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  // Ensure 'meetings' folder is always expanded
+  // Focus the search field after "Search" was used in the collapsed sidebar.
   useEffect(() => {
-    if (!expandedFolders.has('meetings')) {
-      const newExpanded = new Set(expandedFolders);
-      newExpanded.add('meetings');
-      setExpandedFolders(newExpanded);
+    if (!isCollapsed && focusSearchAfterExpand.current) {
+      focusSearchAfterExpand.current = false;
+      searchRef.current?.focus();
     }
-  }, [expandedFolders]);
+  }, [isCollapsed]);
 
-  // useEffect(() => {
-  //   if (settingsSaveSuccess !== null) {
-  //     const timer = setTimeout(() => {
-  //       setSettingsSaveSuccess(null);
-  //     }, 3000);
-  //   }
-  // }, [settingsSaveSuccess]);
-
-  const [deleteModalState, setDeleteModalState] = useState<{ isOpen: boolean; itemId: string | null }>({ isOpen: false, itemId: null });
-
-  useEffect(() => {
-    // Note: Don't set hardcoded defaults - let DB be the source of truth
-    const fetchModelConfig = async () => {
-      try {
-        const data = await invoke('api_get_model_config') as any;
-        if (data && data.provider !== null) {
-          // Fetch API key if not included and provider requires it
-          if (data.provider !== 'ollama' && !data.apiKey) {
-            try {
-              const apiKeyData = await invoke('api_get_api_key', {
-                provider: data.provider
-              }) as string;
-              data.apiKey = apiKeyData;
-            } catch (err) {
-              console.error('Failed to fetch API key:', err);
-            }
-          }
-          setModelConfig(data);
-        }
-      } catch (error) {
-        console.error('Failed to fetch model config:', error);
-      }
-    };
-
-    fetchModelConfig();
-  }, []);
-
-  useEffect(() => {
-    // Note: Don't set hardcoded defaults - let DB be the source of truth
-    const fetchTranscriptSettings = async () => {
-      try {
-        const data = await invoke('api_get_transcript_config') as any;
-        if (data && data.provider !== null) {
-          setTranscriptModelConfig(data);
-        }
-      } catch (error) {
-        console.error('Failed to fetch transcript settings:', error);
-      }
-    };
-    fetchTranscriptSettings();
-  }, []);
-
-  // Listen for model config updates from other components
-  useEffect(() => {
-    const setupListener = async () => {
-      const { listen } = await import('@tauri-apps/api/event');
-      const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
-        console.log('Sidebar received model-config-updated event:', event.payload);
-        setModelConfig(event.payload);
-      });
-
-      return unlisten;
-    };
-
-    let cleanup: (() => void) | undefined;
-    setupListener().then(fn => cleanup = fn);
-
-    return () => {
-      cleanup?.();
-    };
-  }, []);
-
-  // Handle model config save
-  const handleSaveModelConfig = async (config: ModelConfig) => {
-    try {
-      await invoke('api_save_model_config', {
-        provider: config.provider,
-        model: config.model,
-        whisperModel: config.whisperModel,
-        apiKey: config.apiKey,
-        ollamaEndpoint: config.ollamaEndpoint,
-      });
-
-      setModelConfig(config);
-      console.log('Model config saved successfully');
-      setSettingsSaveSuccess(true);
-
-      // Emit event to sync other components
-      const { emit } = await import('@tauri-apps/api/event');
-      await emit('model-config-updated', config);
-    } catch (error) {
-      console.error('Error saving model config:', error);
-      setSettingsSaveSuccess(false);
-    }
+  const expandAndFocusSearch = () => {
+    focusSearchAfterExpand.current = true;
+    if (isCollapsed) toggleCollapse();
+    else searchRef.current?.focus();
   };
 
-  const handleSaveTranscriptConfig = async (updatedConfig?: TranscriptModelProps) => {
-    try {
-      const configToSave = updatedConfig || transcriptModelConfig;
-      const payload = {
-        provider: configToSave.provider,
-        model: configToSave.model,
-        apiKey: configToSave.apiKey ?? null
-      };
-      console.log('Saving transcript config with payload:', payload);
+  // "/" focuses the search field, unless the user is typing in a text field.
+  const expandAndFocusSearchRef = useRef(expandAndFocusSearch);
+  expandAndFocusSearchRef.current = expandAndFocusSearch;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!shouldFocusSearchOnSlash(event, document.activeElement, !!document.querySelector('dialog[open]'))) return;
+      event.preventDefault();
+      expandAndFocusSearchRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
-      await invoke('api_save_transcript_config', {
-        provider: payload.provider,
-        model: payload.model,
-        apiKey: payload.apiKey,
-      });
-
-      setSettingsSaveSuccess(true);
-    } catch (error) {
-      console.error('Failed to save transcript config:', error);
-      setSettingsSaveSuccess(false);
-    }
-  };
-
-  // Handle search input changes
-  const handleSearchChange = useCallback(async (value: string) => {
+  const handleSearchChange = (value: string) => {
     setSearchQuery(value);
+    void searchTranscripts(value);
+  };
 
-    // If search query is empty, just return to normal view
-    if (!value.trim()) return;
+  const query = searchQuery.trim().toLowerCase();
+  const matchById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (query) for (const r of searchResults) map.set(r.id, r.matchContext);
+    return map;
+  }, [query, searchResults]);
 
-    // Search through transcripts
-    await searchTranscripts(value);
+  // Search: transcript hits (by id) or a case-insensitive title match.
+  const visibleMeetings = useMemo(() => {
+    if (!query) return meetings;
+    return meetings.filter((m) => matchById.has(m.id) || (m.title ?? '').toLowerCase().includes(query));
+  }, [meetings, query, matchById]);
 
-    // Make sure the meetings folder is expanded when searching
-    if (!expandedFolders.has('meetings')) {
-      const newExpanded = new Set(expandedFolders);
-      newExpanded.add('meetings');
-      setExpandedFolders(newExpanded);
-    }
-  }, [expandedFolders, searchTranscripts]);
+  const groups = useMemo(() => groupMeetings(visibleMeetings), [visibleMeetings]);
 
-  // Combine search results with sidebar items
-  const filteredSidebarItems = useMemo(() => {
-    if (!searchQuery.trim()) return sidebarItems;
+  const openMeeting = (meeting: CurrentMeeting) => {
+    setCurrentMeeting({ id: meeting.id, title: meeting.title });
+    router.push(meeting.id.startsWith('intro-call') ? '/' : `/meeting-details?id=${meeting.id}`);
+  };
 
-    // If we have search results, highlight matching meetings
-    if (searchResults.length > 0) {
-      // Get the IDs of meetings that matched in transcripts
-      const matchedMeetingIds = new Set(searchResults.map(result => result.id));
+  const goToSettings = () => router.push('/settings');
 
-      return sidebarItems
-        .map(folder => {
-          // Always include folders in the results
-          if (folder.type === 'folder') {
-            if (!folder.children) return folder;
-
-            // Filter children based on search results or title match
-            const filteredChildren = folder.children.filter(item => {
-              // Include if the meeting ID is in our search results
-              if (matchedMeetingIds.has(item.id)) return true;
-
-              // Or if the title matches the search query
-              return item.title.toLowerCase().includes(searchQuery.toLowerCase());
-            });
-
-            return {
-              ...folder,
-              children: filteredChildren
-            };
-          }
-
-          // For non-folder items, check if they match the search
-          return (matchedMeetingIds.has(folder.id) ||
-            folder.title.toLowerCase().includes(searchQuery.toLowerCase()))
-            ? folder : undefined;
-        })
-        .filter((item): item is SidebarItem => item !== undefined); // Type-safe filter
-    } else {
-      // Fall back to title-only filtering if no transcript results
-      return sidebarItems
-        .map(folder => {
-          // Always include folders in the results
-          if (folder.type === 'folder') {
-            if (!folder.children) return folder;
-
-            // Filter children based on search query
-            const filteredChildren = folder.children.filter(item =>
-              item.title.toLowerCase().includes(searchQuery.toLowerCase())
-            );
-
-            return {
-              ...folder,
-              children: filteredChildren
-            };
-          }
-
-          // For non-folder items, check if they match the search
-          return folder.title.toLowerCase().includes(searchQuery.toLowerCase()) ? folder : undefined;
-        })
-        .filter((item): item is SidebarItem => item !== undefined); // Type-safe filter
-    }
-  }, [sidebarItems, searchQuery, searchResults, expandedFolders]);
-
-  const handleDelete = async (itemId: string) => {
-    console.log('Deleting item:', itemId);
-    const payload = {
-      meetingId: itemId
-    };
-
+  const handleDelete = async () => {
+    const target = deleteTarget;
+    if (!target) return;
+    setDeleting(true);
     try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('api_delete_meeting', {
-        meetingId: itemId,
-      });
-      console.log('Meeting deleted successfully');
-      const updatedMeetings = meetings.filter((m: CurrentMeeting) => m.id !== itemId);
-      setMeetings(updatedMeetings);
-
-      // Show success toast
-      toast.success("Meeting deleted successfully", {
-        description: "All associated data has been removed"
-      });
-
+      await invoke('api_delete_meeting', { meetingId: target.id });
+      // The row disappears from the list, so no toast.
+      setMeetings(meetings.filter((m) => m.id !== target.id));
       // If deleting the active meeting, navigate to home
-      if (currentMeeting?.id === itemId) {
-        setCurrentMeeting({ id: 'intro-call', title: '+ New Call' });
+      if (currentMeeting?.id === target.id) {
+        setCurrentMeeting(INTRO_MEETING);
         router.push('/');
       }
     } catch (error) {
       console.error('Failed to delete meeting:', error);
-      toast.error("Failed to delete meeting", {
-        description: error instanceof Error ? error.message : String(error)
+      toast.error("Couldn't delete the meeting.", {
+        description: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      setDeleting(false);
+      setDeleteTarget(null);
     }
   };
 
-  const handleDeleteConfirm = () => {
-    if (deleteModalState.itemId) {
-      handleDelete(deleteModalState.itemId);
-    }
-    setDeleteModalState({ isOpen: false, itemId: null });
-  };
-
-  // Handle modal editing of meeting names
-  const handleEditStart = (meetingId: string, currentTitle: string) => {
-    setEditModalState({
-      isOpen: true,
-      meetingId: meetingId,
-      currentTitle: currentTitle
-    });
-    setEditingTitle(currentTitle);
-  };
-
-  const handleEditConfirm = async () => {
-    const newTitle = editingTitle.trim();
-    const meetingId = editModalState.meetingId;
-
-    if (!meetingId) return;
-
-    // Prevent empty titles
-    if (!newTitle) {
-      toast.error("Meeting title cannot be empty");
-      return;
-    }
-
+  const handleRename = async (rawTitle: string) => {
+    const target = renameTarget;
+    if (!target) return;
+    const newTitle = rawTitle.trim();
+    if (!newTitle) return; // Save is disabled while the title is empty.
+    setRenaming(true);
     try {
-      await invoke('api_save_meeting_title', {
-        meetingId: meetingId,
-        title: newTitle,
-      });
-
-      // Update local state
-      const updatedMeetings = meetings.map((m: CurrentMeeting) =>
-        m.id === meetingId ? { ...m, title: newTitle } : m
-      );
-      setMeetings(updatedMeetings);
-
-      // Update current meeting if it's the one being edited
-      if (currentMeeting?.id === meetingId) {
-        setCurrentMeeting({ id: meetingId, title: newTitle });
+      await invoke('api_save_meeting_title', { meetingId: target.id, title: newTitle });
+      // The new title shows in the list, so no toast.
+      setMeetings(meetings.map((m) => (m.id === target.id ? { ...m, title: newTitle } : m)));
+      if (currentMeeting?.id === target.id) {
+        setCurrentMeeting({ id: target.id, title: newTitle });
       }
-
-      toast.success("Meeting title updated successfully");
-
-      // Close modal and reset state
-      setEditModalState({ isOpen: false, meetingId: null, currentTitle: '' });
-      setEditingTitle('');
+      setRenameTarget(null);
     } catch (error) {
       console.error('Failed to update meeting title:', error);
-      toast.error("Failed to update meeting title", {
-        description: error instanceof Error ? error.message : String(error)
+      toast.error("Couldn't rename the meeting.", {
+        description: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      setRenaming(false);
     }
   };
 
-  const handleEditCancel = () => {
-    setEditModalState({ isOpen: false, meetingId: null, currentTitle: '' });
-    setEditingTitle('');
-  };
+  const collapsed = isCollapsed;
+  const isSettings = pathname === '/settings';
+  const collapseLabel = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
 
-  const toggleFolder = (folderId: string) => {
-    // Normal toggle behavior for all folders
-    const newExpanded = new Set(expandedFolders);
-    if (newExpanded.has(folderId)) {
-      newExpanded.delete(folderId);
-    } else {
-      newExpanded.add(folderId);
-    }
-    setExpandedFolders(newExpanded);
-  };
+  return (
+    <aside
+      aria-label="Sidebar"
+      className="flex h-full shrink-0 flex-col overflow-hidden bg-sidebar transition-[width] duration-150 ease-out"
+      style={{ width: collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_WIDTH }}
+    >
+      {/* Header: lockup (opens About) and the collapse toggle */}
+      <div
+        className={clsx(
+          'flex shrink-0 gap-1 pt-3',
+          collapsed ? 'flex-col items-center px-3' : 'items-center justify-between pl-3 pr-2',
+        )}
+      >
+        <Logo isCollapsed={collapsed} className={collapsed ? 'size-10' : 'h-10 px-1.5'} />
+        <RailTooltip label={collapseLabel} side={collapsed ? 'right' : 'bottom'}>
+          <IconButton label={collapseLabel} title="" onClick={toggleCollapse} aria-expanded={!collapsed}>
+            {collapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
+          </IconButton>
+        </RailTooltip>
+      </div>
 
-  // Expose setShowModelSettings to window for Rust tray to call
-  useEffect(() => {
-    (window as any).openSettings = () => {
-      setShowModelSettings(true);
-    };
-
-    // Cleanup on unmount
-    return () => {
-      delete (window as any).openSettings;
-    };
-  }, []);
-
-  const renderCollapsedIcons = () => {
-    if (!isCollapsed) return null;
-
-    const isHomePage = pathname === '/';
-    const isMeetingPage = pathname?.includes('/meeting-details');
-    const isSettingsPage = pathname === '/settings';
-
-    return (
-      <TooltipProvider>
-        <div className="flex flex-col items-center space-y-4 mt-4">
-          <Logo isCollapsed={isCollapsed} />
-
-          <Tooltip>
-            <TooltipTrigger asChild>
+      {/* New recording and search */}
+      <div className={clsx('flex shrink-0 flex-col gap-3 pt-4', collapsed ? 'items-center px-3' : 'px-3')}>
+        <RecordButton collapsed={collapsed} />
+        {collapsed ? (
+          <SidebarButton icon={<Search aria-hidden="true" />} label="Search" collapsed onClick={expandAndFocusSearch} />
+        ) : (
+          <div className="relative">
+            <SearchInput
+              ref={searchRef}
+              value={searchQuery}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && searchQuery) {
+                  event.preventDefault();
+                  handleSearchChange('');
+                }
+              }}
+              placeholder="Search"
+              aria-label="Search meetings"
+              hint={<Kbd>/</Kbd>}
+              className="bg-bg [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchQuery && (
               <button
-                onClick={() => router.push('/')}
-                className={`p-2 rounded-lg transition-colors duration-150 ${isHomePage ? 'bg-gray-100' : 'hover:bg-gray-100'
-                  }`}
-              >
-                <Home className="w-5 h-5 text-gray-600" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">
-              <p>Home</p>
-            </TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                onClick={handleRecordingToggle}
-                disabled={isRecording}
-                className={`p-2 ${isRecording ? 'bg-red-500 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'} rounded-full transition-colors duration-150 shadow-sm`}
-              >
-                {isRecording ? (
-                  <Square className="w-5 h-5 text-white" />
-                ) : (
-                  <Mic className="w-5 h-5 text-white" />
-                )}
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">
-              <p>{isRecording ? "Recording in progress..." : "Start Recording"}</p>
-            </TooltipContent>
-          </Tooltip>
-
-          {betaFeatures.importAndRetranscribe && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={() => openImportDialog()}
-                  className="p-2 rounded-lg transition-colors duration-150 hover:bg-blue-100 bg-blue-50"
-                >
-                  <Upload className="w-5 h-5 text-blue-600" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">
-                <p>Import Audio</p>
-              </TooltipContent>
-            </Tooltip>
-          )}
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
+                type="button"
                 onClick={() => {
-                  if (isCollapsed) toggleCollapse();
-                  toggleFolder('meetings');
+                  handleSearchChange('');
+                  searchRef.current?.focus();
                 }}
-                className={`p-2 rounded-lg transition-colors duration-150 ${isMeetingPage ? 'bg-gray-100' : 'hover:bg-gray-100'
-                  }`}
+                aria-label="Clear search"
+                title="Clear search"
+                className="absolute right-1.5 top-1/2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-fill-strong text-muted transition-colors duration-150 ease-out hover:text-ink"
               >
-                <NotebookPen className="w-5 h-5 text-gray-600" />
+                <X className="size-3" aria-hidden="true" />
               </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">
-              <p>Meeting Notes</p>
-            </TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                onClick={() => pathname === '/feedback' ? router.replace('/settings') : router.push('/settings')}
-                className={`p-2 rounded-lg transition-colors duration-150 ${isSettingsPage ? 'bg-gray-100' : 'hover:bg-gray-100'
-                  }`}
-              >
-                <Settings className="w-5 h-5 text-gray-600" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">
-              <p>Settings</p>
-            </TooltipContent>
-          </Tooltip>
-
-          <FeedbackLink isCollapsed={isCollapsed} />
-        </div>
-      </TooltipProvider>
-    );
-  };
-
-  // Find matching transcript snippet for a meeting item
-  const findMatchingSnippet = (itemId: string) => {
-    if (!searchQuery.trim() || !searchResults.length) return null;
-    return searchResults.find(result => result.id === itemId);
-  };
-
-  const renderItem = (item: SidebarItem, depth = 0) => {
-    const isExpanded = expandedFolders.has(item.id);
-    const paddingLeft = `${depth * 12 + 12}px`;
-    const isActive = item.type === 'file' && currentMeeting?.id === item.id;
-    const isMeetingItem = item.id.includes('-') && !item.id.startsWith('intro-call');
-
-    // Check if this item has a matching transcript snippet
-    const matchingResult = isMeetingItem ? findMatchingSnippet(item.id) : null;
-    const hasTranscriptMatch = !!matchingResult;
-
-    if (isCollapsed) return null;
-
-    return (
-      <div key={item.id}>
-        <div
-          className={`flex items-center transition-all duration-150 group ${item.type === 'folder' && depth === 0
-            ? 'p-3 text-lg font-semibold h-10 mx-3 mt-3 rounded-lg'
-            : `px-3 py-2 my-0.5 rounded-md text-sm ${isActive ? 'bg-blue-100 text-blue-700 font-medium' :
-              hasTranscriptMatch ? 'bg-yellow-50' : 'hover:bg-gray-50'
-            } cursor-pointer`
-            }`}
-          style={item.type === 'folder' && depth === 0 ? {} : { paddingLeft }}
-          onClick={() => {
-            if (item.type === 'folder') {
-              toggleFolder(item.id);
-            } else {
-              setCurrentMeeting({ id: item.id, title: item.title });
-              const basePath = item.id.startsWith('intro-call') ? '/' :
-                item.id.includes('-') ? `/meeting-details?id=${item.id}` : `/notes/${item.id}`;
-              router.push(basePath);
-            }
-          }}
-        >
-          {item.type === 'folder' ? (
-            <>
-              {item.id === 'meetings' ? (
-                <Calendar className="w-4 h-4 mr-2" />
-              ) : item.id === 'notes' ? (
-                <Calendar className="w-4 h-4 mr-2" />
-              ) : null}
-              <span className={depth === 0 ? "" : "font-medium"}>{item.title}</span>
-              <div className="ml-auto">
-                {isExpanded ? (
-                  <ChevronDown className="w-4 h-4 text-gray-500" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-gray-500" />
-                )}
-              </div>
-              {searchQuery && item.id === 'meetings' && isSearching && (
-                <span className="ml-2 text-xs text-blue-500 animate-pulse">Searching...</span>
-              )}
-            </>
-          ) : (
-            <div className="flex flex-col w-full">
-              <div className="flex items-center w-full">
-                {isMeetingItem ? (
-                  <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full mr-2 bg-gray-100">
-                    <File className="w-3.5 h-3.5 text-gray-600" />
-                  </div>
-                ) : (
-                  <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full mr-2 bg-blue-100">
-                    <Plus className="w-3.5 h-3.5 text-blue-600" />
-                  </div>
-                )}
-                <span className="flex-1 break-words">{item.title}</span>
-                {isMeetingItem && (
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleEditStart(item.id, item.title);
-                      }}
-                      className="hover:text-blue-600 p-1 rounded-md hover:bg-blue-50 flex-shrink-0"
-                      aria-label="Edit meeting title"
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteModalState({ isOpen: true, itemId: item.id });
-                      }}
-                      className="hover:text-red-600 p-1 rounded-md hover:bg-red-50 flex-shrink-0"
-                      aria-label="Delete meeting"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Show transcript match snippet if available */}
-              {hasTranscriptMatch && (
-                <div className="mt-1 ml-8 text-xs text-gray-500 bg-yellow-50 p-1.5 rounded border border-yellow-100 line-clamp-2">
-                  <span className="font-medium text-yellow-600">Match:</span> {matchingResult.matchContext}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-        {item.type === 'folder' && isExpanded && item.children && (
-          <div className="ml-1">
-            {item.children.map(child => renderItem(child, depth + 1))}
+            )}
           </div>
         )}
       </div>
-    );
-  };
 
-  return (
-    <div className="fixed top-0 left-0 h-screen z-40">
-      {/* Floating collapse button */}
-      <button
-        onClick={toggleCollapse}
-        className="absolute -right-6 top-20 z-50 p-1 bg-white hover:bg-gray-100 rounded-full shadow-lg border"
-        style={{ transform: 'translateX(50%)' }}
-      >
-        {isCollapsed ? (
-          <ChevronRightCircle className="w-6 h-6" />
-        ) : (
-          <ChevronLeftCircle className="w-6 h-6" />
-        )}
-      </button>
-
-      <div
-        className={`h-screen bg-white border-r shadow-sm flex flex-col transition-all duration-300 ${isCollapsed ? 'w-16' : 'w-64'
-          }`}
-      >
-        {/*  Header with traffic light spacing */}
-        <div className="flex-shrink-0 h-22 flex items-center">
-
-          {/* Title container */}
-
-          <div className="flex-1">
-            {!isCollapsed && (
-              <div className="p-3">
-                {/* <span className="text-lg text-center border rounded-full bg-blue-50 border-white font-semibold text-gray-700 mb-2 block items-center">
-                  <span>Swaraloka</span>
-                </span> */}
-                <Logo isCollapsed={isCollapsed} />
-
-                <div className="relative mb-1">
-                  <InputGroup >
-                    <InputGroupInput placeholder='Search meeting content...' value={searchQuery}
-                      onChange={(e) => handleSearchChange(e.target.value)}
-                    />
-                    <InputGroupAddon>
-                      <SearchIcon />
-                    </InputGroupAddon>
-                    {searchQuery &&
-                      <InputGroupAddon align={'inline-end'}>
-                        <InputGroupButton
-                          onClick={() => handleSearchChange('')}
-                        >
-                          <X />
-                        </InputGroupButton>
-                      </InputGroupAddon>
-                    }
-                  </InputGroup>
-                </div>
-              </div>
-            )}
+      {/* Meeting list (expanded only) */}
+      {!collapsed ? (
+        <nav aria-label="Meetings" className="custom-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+          <div aria-live="polite" className="sr-only">
+            {query && !isSearching ? `${visibleMeetings.length} ${visibleMeetings.length === 1 ? 'meeting' : 'meetings'} found` : ''}
           </div>
-        </div>
-
-        {/* Main content - scrollable area */}
-        <div className="flex-1 flex flex-col min-h-0">
-          {/* Fixed navigation items */}
-          <div className="flex-shrink-0">
-            {!isCollapsed && (
-              <div
-                onClick={() => router.push('/')}
-                className="p-3  text-lg font-semibold items-center hover:bg-gray-100 h-10   flex mx-3 mt-3 rounded-lg cursor-pointer"
-              >
-                <Home className="w-4 h-4 mr-2" />
-                <span>Home</span>
-              </div>
-            )}
-          </div>
-
-          {/* Content area */}
-          <div className="flex-1 flex flex-col min-h-0">
-            {renderCollapsedIcons()}
-            {/* Meeting Notes folder header - fixed */}
-            {!isCollapsed && (
-              <div className="flex-shrink-0">
-                {filteredSidebarItems.filter(item => item.type === 'folder').map(item => (
-                  <div key={item.id}>
-                    <div
-                      className="flex items-center transition-all duration-150 p-3 text-lg font-semibold h-10 mx-3 mt-3 rounded-lg"
-                    >
-                      <NotebookPen className="w-4 h-4 mr-2 text-gray-600" />
-                      <span className="text-gray-700">{item.title}</span>
-                      {searchQuery && item.id === 'meetings' && isSearching && (
-                        <span className="ml-2 text-xs text-blue-500 animate-pulse">Searching...</span>
-                      )}
-                    </div>
-                  </div>
+          {query && isSearching && (
+            <p className="flex items-center gap-2 px-2.5 py-1.5 text-small text-muted">
+              <Spinner size={12} className="text-muted" />
+              Searching…
+            </p>
+          )}
+          {groups.map((group) => (
+            <section key={group.label} className="mt-4 first:mt-1">
+              <h2 className="px-2.5 pb-1 text-small font-medium text-muted">{group.label}</h2>
+              <ul className="flex flex-col gap-px">
+                {group.meetings.map((meeting) => (
+                  <MeetingRow
+                    key={meeting.id}
+                    meeting={meeting}
+                    active={currentMeeting?.id === meeting.id}
+                    match={matchById.get(meeting.id)}
+                    onOpen={() => openMeeting(meeting)}
+                    onRename={() => setRenameTarget(meeting)}
+                    onDelete={() => setDeleteTarget(meeting)}
+                  />
                 ))}
-              </div>
-            )}
-
-            {/* Scrollable meeting items */}
-            {!isCollapsed && (
-              <div className="flex-1 overflow-y-auto custom-scrollbar min-h-0">
-                {filteredSidebarItems
-                  .filter(item => item.type === 'folder' && expandedFolders.has(item.id) && item.children)
-                  .map(item => (
-                    <div key={`${item.id}-children`} className="mx-3">
-                      {item.children!.map(child => renderItem(child, 1))}
-                    </div>
-                  ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Footer */}
-        {!isCollapsed && (
-
-          <div className="flex-shrink-0 p-2 border-t border-gray-100">
-            <button
-              onClick={handleRecordingToggle}
-              disabled={isRecording}
-              className={`w-full flex items-center justify-center px-3 py-2 text-sm font-medium text-white ${isRecording ? 'bg-red-300 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'} rounded-lg transition-colors shadow-sm`}
-            >
-              {isRecording ? (
+              </ul>
+            </section>
+          ))}
+          {groups.length === 0 && !(query && isSearching) && (
+            <div className="px-2.5 py-6">
+              {query ? (
                 <>
-                  <Square className="w-4 h-4 mr-2" />
-                  <span>Recording in progress...</span>
+                  <p className="text-body font-medium text-ink">No results</p>
+                  <p className="mt-1 text-small text-muted">No meeting titles or transcripts match this search.</p>
                 </>
               ) : (
                 <>
-                  <Mic className="w-4 h-4 mr-2" />
-                  <span>Start Recording</span>
+                  <p className="text-body font-medium text-ink">No meetings yet</p>
+                  <p className="mt-1 text-small text-muted">Recordings you save appear here.</p>
                 </>
               )}
-            </button>
-
-            {betaFeatures.importAndRetranscribe && (
-              <button
-                onClick={() => openImportDialog()}
-                className="w-full flex items-center justify-center px-3 py-2 mt-1 text-sm font-medium text-gray-700 bg-blue-100 hover:bg-blue-200 rounded-lg transition-colors shadow-sm"
-              >
-                <Upload className="w-4 h-4 mr-2" />
-                <span>Import Audio</span>
-              </button>
-            )}
-
-            <button
-              onClick={() => pathname === '/feedback' ? router.replace('/settings') : router.push('/settings')}
-              className="w-full flex items-center justify-center px-3 py-1.5 mt-1 mb-1 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-lg transition-colors shadow-sm"
-            >
-              <Settings className="w-4 h-4 mr-2" />
-              <span>Settings</span>
-            </button>
-            <FeedbackLink isCollapsed={isCollapsed} />
-            <div className="w-full flex items-center justify-center px-3 py-1 text-xs text-gray-400">
-              v0.5.0
             </div>
-          </div>
+          )}
+        </nav>
+      ) : (
+        <div className="flex-1" />
+      )}
+
+      {/* Footer: Import audio and Settings */}
+      <div className={clsx('flex shrink-0 flex-col gap-0.5 pb-3 pt-2', collapsed ? 'items-center px-3' : 'px-3')}>
+        {betaFeatures.importAndRetranscribe && (
+          <SidebarButton
+            icon={<Upload aria-hidden="true" />}
+            label="Import audio"
+            collapsed={collapsed}
+            onClick={() => openImportDialog()}
+          />
         )}
+        <SidebarButton
+          icon={<Settings aria-hidden="true" />}
+          label="Settings"
+          collapsed={collapsed}
+          active={isSettings}
+          onClick={goToSettings}
+        />
       </div>
 
-      {/* Confirmation Modal for Delete */}
-      <ConfirmationModal
-        isOpen={deleteModalState.isOpen}
-        text="Are you sure you want to delete this meeting? This action cannot be undone."
-        onConfirm={handleDeleteConfirm}
-        onCancel={() => setDeleteModalState({ isOpen: false, itemId: null })}
+      {/* Delete confirmation */}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={deleteTarget?.title ? `Delete “${deleteTarget.title}”?` : 'Delete this meeting?'}
+        description="The transcript and summary will be deleted. The recording folder stays on this computer. You can't undo this."
+        confirmLabel="Delete"
+        tone="danger"
+        busy={deleting}
+        onConfirm={handleDelete}
       />
 
-      {/* Edit Meeting Title Modal */}
-      <Dialog open={editModalState.isOpen} onOpenChange={(open) => {
-        if (!open) handleEditCancel();
-      }}>
-        <DialogContent className="sm:max-w-[425px]">
-          <VisuallyHidden>
-            <DialogTitle>Edit Meeting Title</DialogTitle>
-          </VisuallyHidden>
-          <div className="py-4">
-            <h3 className="text-lg font-semibold mb-4">Edit Meeting Title</h3>
-            <div className="space-y-4">
-              <div>
-                <label htmlFor="meeting-title" className="block text-sm font-medium text-gray-700 mb-2">
-                  Meeting Title
-                </label>
-                <input
-                  id="meeting-title"
-                  type="text"
-                  value={editingTitle}
-                  onChange={(e) => setEditingTitle(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      handleEditConfirm();
-                    } else if (e.key === 'Escape') {
-                      handleEditCancel();
-                    }
-                  }}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  placeholder="Enter meeting title"
-                  autoFocus
-                />
-              </div>
-            </div>
-          </div>
-          <DialogFooter>
-            <button
-              onClick={handleEditCancel}
-              className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleEditConfirm}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
-            >
-              Save
-            </button>
-          </DialogFooter>
+      {/* Rename */}
+      <Dialog
+        open={renameTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !renaming) setRenameTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-[440px]" showCloseButton={false}>
+          {renameTarget && (
+            <RenameForm
+              initialTitle={renameTarget.title}
+              busy={renaming}
+              onSave={handleRename}
+              onCancel={() => setRenameTarget(null)}
+            />
+          )}
         </DialogContent>
       </Dialog>
-    </div>
+    </aside>
   );
-};
-
-export default Sidebar;
+}

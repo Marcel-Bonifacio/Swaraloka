@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { Globe } from 'lucide-react';
+import { useId, useState } from 'react';
+import { NativeSelect } from '@/components/ui/select';
+import { SettingsRow } from '@/components/molecules/settings-section';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 
@@ -9,9 +10,9 @@ export interface Language {
 }
 
 // ISO 639-1 language codes supported by Whisper
-const LANGUAGES: Language[] = [
-  { code: 'auto', name: 'Auto Detect (Original Language)' },
-  { code: 'auto-translate', name: 'Auto Detect (Translate to English)' },
+export const LANGUAGES: Language[] = [
+  { code: 'auto', name: 'Auto-detect' },
+  { code: 'auto-translate', name: 'Auto-detect and translate to English' },
   { code: 'en', name: 'English' },
   { code: 'zh', name: 'Chinese' },
   { code: 'de', name: 'German' },
@@ -113,6 +114,11 @@ const LANGUAGES: Language[] = [
   { code: 'su', name: 'Sundanese' },
 ];
 
+/** Display name for a transcription language code ("auto" → "Auto-detect"). */
+export function getLanguageName(code: string): string {
+  return LANGUAGES.find((lang) => lang.code === code)?.name || code;
+}
+
 interface LanguageSelectionProps {
   selectedLanguage: string;
   onLanguageChange: (language: string) => void;
@@ -124,103 +130,67 @@ export function LanguageSelection({
   selectedLanguage,
   onLanguageChange,
   disabled = false,
-  provider = 'localWhisper'
+  provider = 'localWhisper',
 }: LanguageSelectionProps) {
   const [saving, setSaving] = useState(false);
   const { setSelectedLanguage } = useConfig();
+  const selectId = useId();
+  const noteId = useId();
 
-  // Parakeet only supports auto-detection (doesn't support manual language selection)
+  // Parakeet only supports automatic detection.
   const isParakeet = provider === 'parakeet';
   const availableLanguages = isParakeet
-    ? LANGUAGES.filter(lang => lang.code === 'auto' || lang.code === 'auto-translate')
+    ? LANGUAGES.filter((lang) => lang.code === 'auto' || lang.code === 'auto-translate')
     : LANGUAGES;
 
   const handleLanguageChange = async (languageCode: string) => {
     setSaving(true);
     try {
-      // Save language preference to localStorage and sync to backend
+      // Saves to localStorage and syncs to the native side (set_language_preference).
+      // The select shows the new value, so there is no success toast.
       setSelectedLanguage(languageCode);
       onLanguageChange(languageCode);
-      console.log('Language preference saved:', languageCode);
-
-      const selectedLang = LANGUAGES.find(lang => lang.code === languageCode);
-
-      // Show success toast
-      const languageName = selectedLang?.name || languageCode;
-      toast.success("Language preference saved", {
-        description: `Transcription language set to ${languageName}`
-      });
     } catch (error) {
       console.error('Failed to save language preference:', error);
-      toast.error("Failed to save language preference", {
-        description: error instanceof Error ? error.message : String(error)
+      toast.error("Couldn't save the transcription language.", {
+        description: error instanceof Error ? error.message : String(error),
       });
     } finally {
       setSaving(false);
     }
   };
 
-  // Find the selected language name for display
-  const selectedLanguageName = LANGUAGES.find(
-    lang => lang.code === selectedLanguage
-  )?.name || 'Auto Detect (Original Language)';
+  // One quiet line under the row, only when it says something the select doesn't.
+  const note = isParakeet
+    ? 'Parakeet detects the language automatically. To choose a language, use Whisper.'
+    : selectedLanguage === 'auto'
+      ? 'Choosing the spoken language gives more accurate results.'
+      : selectedLanguage === 'auto-translate'
+        ? 'Speech in any language is transcribed in English.'
+        : null;
 
+  // A grouped-list row: place it inside a SettingsSection or SettingsGroup.
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Globe className="h-4 w-4 text-gray-600" />
-          <h4 className="text-sm font-medium text-gray-900">Transcription Language</h4>
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <select
+    <SettingsRow
+      label="Transcription language"
+      htmlFor={selectId}
+      description={note ? <span id={noteId}>{note}</span> : undefined}
+      control={
+        <NativeSelect
+          id={selectId}
           value={selectedLanguage}
           onChange={(e) => handleLanguageChange(e.target.value)}
           disabled={disabled || saving}
-          className="w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-50 disabled:text-gray-500"
+          aria-describedby={note ? noteId : undefined}
+          wrapperClassName="w-56"
         >
           {availableLanguages.map((language) => (
             <option key={language.code} value={language.code}>
               {language.name}
-              {language.code !== 'auto' && language.code !== 'auto-translate' && ` (${language.code})`}
             </option>
           ))}
-        </select>
-
-        {/* Parakeet language limitation warning */}
-        {isParakeet && (
-          <div className="p-2 bg-amber-50 border border-amber-200 rounded text-amber-800">
-            <p className="font-medium">ℹ️ Parakeet Language Support</p>
-            <p className="mt-1 text-xs">Parakeet currently only supports automatic language detection. Manual language selection is not available. Use Whisper if you need to specify a particular language.</p>
-          </div>
-        )}
-
-        {/* Info text */}
-        <div className="text-xs space-y-2 pt-2">
-          <p className="text-gray-600">
-            <strong>Current:</strong> {selectedLanguageName}
-          </p>
-          {selectedLanguage === 'auto' && (
-            <div className="p-2 bg-yellow-50 border border-yellow-200 rounded text-yellow-800">
-              <p className="font-medium">⚠️ Auto Detect may produce incorrect results</p>
-              <p className="mt-1">For best accuracy, select your specific language (e.g., English, Spanish, etc.)</p>
-            </div>
-          )}
-          {selectedLanguage === 'auto-translate' && (
-            <div className="p-2 bg-blue-50 border border-blue-200 rounded text-blue-800">
-              <p className="font-medium">🌐 Translation Mode Active</p>
-              <p className="mt-1">All audio will be automatically translated to English. Best for multilingual meetings where you need English output.</p>
-            </div>
-          )}
-          {selectedLanguage !== 'auto' && selectedLanguage !== 'auto-translate' && (
-            <p className="text-gray-600">
-              Transcription will be optimized for <strong>{selectedLanguageName}</strong>
-            </p>
-          )}
-        </div>
-      </div>
-    </div>
+        </NativeSelect>
+      }
+    />
   );
 }

@@ -1,11 +1,11 @@
-'use client';
-
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { emit, listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
-import { Switch } from './ui/switch';
+import { Switch } from '@/components/ui/switch';
+import { SettingsRow, SettingsSection } from '@/components/molecules/settings-section';
 import { useConfig } from '@/contexts/ConfigContext';
 
 interface SummaryModelSettingsProps {
@@ -22,6 +22,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
   });
 
   const { isAutoSummary, toggleIsAutoSummary } = useConfig();
+  const autoSummaryId = useId();
 
   // Reusable fetch function
   const fetchModelConfig = useCallback(async () => {
@@ -62,7 +63,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       }
     } catch (error) {
       console.error('Failed to fetch model config:', error);
-      toast.error('Failed to load model settings');
+      toast.error("Couldn't load the summary model settings.");
     }
   }, []);
 
@@ -81,9 +82,8 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
   // Listen for model config updates from other components
   useEffect(() => {
     const setupListener = async () => {
-      const { listen } = await import('@tauri-apps/api/event');
       const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
-        console.log('SummaryModelSettings received model-config-updated event:', event.payload);
+        console.log('SummaryModelSettings received model-config-updated event:', { provider: event.payload?.provider, model: event.payload?.model });
         setModelConfig(event.payload);
       });
 
@@ -112,43 +112,40 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       setModelConfig(config);
 
       // Emit event to sync other components
-      const { emit } = await import('@tauri-apps/api/event');
       await emit('model-config-updated', config);
 
-      toast.success('Model settings saved successfully');
+      toast.success('Summary model saved.');
     } catch (error) {
       console.error('Error saving model config:', error);
-      toast.error('Failed to save model settings');
+      toast.error("Couldn't save the summary model settings.");
     }
   };
 
   return (
-    <div className='flex flex-col gap-4'>
-      <div className="bg-white rounded-lg border border-gray-200 p-6 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">Auto Summary</h3>
-            <p className="text-sm text-gray-600">Auto Generating summary after meeting completion(Stopping)</p>
-          </div>
-          <Switch checked={isAutoSummary} onCheckedChange={toggleIsAutoSummary} />
-        </div>
-      </div>
+    <div className="flex flex-col gap-8">
+      <SettingsSection title="Summaries">
+        <SettingsRow
+          htmlFor={autoSummaryId}
+          title="Create summaries automatically"
+          description="Create a summary when a recording stops."
+          control={<Switch id={autoSummaryId} checked={isAutoSummary} onCheckedChange={toggleIsAutoSummary} />}
+        />
+      </SettingsSection>
 
       <SummaryLanguageSettings />
 
-      <div className="bg-white rounded-lg border border-gray-200 p-6 shadow-sm">
-        <h3 className="text-lg font-semibold mb-4">Summary Model Configuration</h3>
-        <p className="text-sm text-gray-600 mb-6">
-          Configure the AI model used for generating meeting summaries.
-        </p>
-
+      <SettingsSection
+        title="Summary model"
+        description="The provider and model that write meeting summaries."
+        card={false}
+      >
         <ModelSettingsModal
           modelConfig={modelConfig}
           setModelConfig={setModelConfig}
           onSave={handleSaveModelConfig}
           skipInitialFetch={true}
         />
-      </div>
+      </SettingsSection>
     </div>
   );
 }

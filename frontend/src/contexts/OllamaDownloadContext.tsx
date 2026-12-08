@@ -1,5 +1,3 @@
-'use client';
-
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
@@ -52,7 +50,7 @@ export function OllamaDownloadProvider({ children }: { children: React.ReactNode
           'ollama-model-download-progress',
           (event) => {
             const { modelName, progress } = event.payload;
-            console.log(`🔵 [OllamaDownloadContext] Progress for ${modelName}: ${progress}%`);
+            console.log(`[OllamaDownloadContext] Progress for ${modelName}: ${progress}%`);
 
             setDownloadProgress(prev => {
               const newProgress = new Map(prev);
@@ -76,10 +74,9 @@ export function OllamaDownloadProvider({ children }: { children: React.ReactNode
           'ollama-model-download-complete',
           (event) => {
             const { modelName } = event.payload;
-            console.log(`✅ [OllamaDownloadContext] Download complete for ${modelName}`);
+            console.log(`[OllamaDownloadContext] Download complete for ${modelName}`);
 
-            toast.success(`Model ${modelName} downloaded!`, {
-              description: 'Model is now ready to use',
+            toast.success(`${modelName} downloaded.`, {
               duration: 4000
             });
 
@@ -104,9 +101,9 @@ export function OllamaDownloadProvider({ children }: { children: React.ReactNode
           'ollama-model-download-error',
           (event) => {
             const { modelName, error } = event.payload;
-            console.error(`❌ [OllamaDownloadContext] Download error for ${modelName}:`, error);
+            console.error(`[OllamaDownloadContext] Download error for ${modelName}:`, error);
 
-            toast.error(`Download failed: ${modelName}`, {
+            toast.error(`Couldn't download ${modelName}.`, {
               description: error,
               duration: 6000
             });

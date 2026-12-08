@@ -107,8 +107,8 @@ export function useImportAudio({
             await applyPinnedSummaryLanguageToMeeting(event.payload.meeting_id);
           } catch (error) {
             console.warn('Failed to apply pinned summary language to imported meeting:', error);
-            toast.warning('Could not apply default summary language', {
-              description: 'The imported meeting was saved, but the default summary language was not applied.',
+            toast.warning("Couldn't apply the default summary language.", {
+              description: 'The meeting was imported without it.',
             });
           }
           onCompleteRef.current?.(event.payload);
@@ -166,7 +166,7 @@ export function useImportAudio({
       }
     } catch (err: any) {
       setStatus('error');
-      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to validate file');
+      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || "Couldn't read the file.");
       setError(errorMsg);
       onErrorRef.current?.(errorMsg);
       return null;
@@ -185,7 +185,7 @@ export function useImportAudio({
       return result;
     } catch (err: any) {
       setStatus('error');
-      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to validate file');
+      const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || "Couldn't read the file.");
       setError(errorMsg);
       onErrorRef.current?.(errorMsg);
       return null;
@@ -216,7 +216,7 @@ export function useImportAudio({
         });
       } catch (err: any) {
         setStatus('error');
-        const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to start import');
+        const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || "Couldn't start the import.");
         setError(errorMsg);
 
         onErrorRef.current?.(errorMsg);

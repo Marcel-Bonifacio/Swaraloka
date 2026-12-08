@@ -22,7 +22,7 @@ env:
 
 jobs:
   web:
-    name: Web UI build
+    name: Web UI (type-check, build, tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,12 +35,28 @@ jobs:
           node-version: '20'
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.3'
       - name: Install dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
-      - name: Build (Next.js type-check and static export)
+      - name: Type-check
         working-directory: frontend
-        run: pnpm build
+        run: pnpm run typecheck
+      - name: Build (Vite, output in frontend/out)
+        working-directory: frontend
+        run: pnpm exec vite build
+      - name: Check the production bundle has no dev mock
+        working-directory: frontend
+        run: |
+          if grep -rl "tauri-mock" out; then
+            echo "The dev-only Tauri mock ended up in the production bundle." >&2
+            exit 1
+          fi
+      - name: Unit tests
+        working-directory: frontend
+        run: bun test
 
   rust:
     name: Rust check (${{ matrix.name }})
@@ -67,7 +83,7 @@ jobs:
           workspaces: ". -> target"
           key: check-${{ matrix.triple }}
       - name: Placeholder UI bundle
-        # tauri::generate_context! needs frontendDist (../out) to exist at compile time.
+        # tauri::generate_context! needs frontendDist (../out, the Vite outDir) to exist at compile time.
         shell: bash
         run: mkdir -p frontend/out && echo '<!doctype html><title>check</title>' > frontend/out/index.html
       - name: Build llama-helper sidecar (CPU)

@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
-import { toast } from 'sonner';
 
 export function useTemplates() {
   const [availableTemplates, setAvailableTemplates] = useState<Array<{
@@ -29,11 +28,9 @@ export function useTemplates() {
   }, []);
 
   // Handle template selection
-  const handleTemplateSelection = useCallback((templateId: string, templateName: string) => {
+  // The template menu shows the choice, so there is no toast.
+  const handleTemplateSelection = useCallback((templateId: string, _templateName: string) => {
     setSelectedTemplate(templateId);
-    toast.success('Template selected', {
-      description: `Using "${templateName}" template for summary generation`,
-    });
   }, []);
 
   return {

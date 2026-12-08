@@ -1,0 +1,789 @@
+/**
+ * Development-only stand-in for the Tauri native layer, so every screen renders in a normal browser.
+ *
+ * Loaded by src/main.tsx only when `import.meta.env.DEV && import.meta.env.VITE_TAURI_MOCK === '1'`
+ * (`pnpm run dev:mock`, which uses `vite --mode mock` and `.env.mock`). Production builds never
+ * include this file.
+ *
+ * Everything here is SYNTHETIC: made-up meetings, transcripts, summaries, models and devices.
+ * It makes no network requests and touches no files.
+ *
+ * Query flags (read once, when the page loads):
+ *   ?onboarding=1  show onboarding (default: onboarding is completed)
+ *   ?recording=1   start with an active recording that streams transcript-update events
+ *
+ * It implements the shape @tauri-apps/api expects on `window.__TAURI_INTERNALS__`:
+ * `invoke(cmd, args)`, `transformCallback(fn)`, `unregisterCallback(id)`, and the event plugin
+ * commands `plugin:event|listen`, `plugin:event|unlisten` and `plugin:event|emit`.
+ */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Args = Record<string, any>;
+type Callback = (data: unknown) => void;
+
+const DAY = 86_400_000;
+const HOUR = 3_600_000;
+
+const SENTENCES = [
+  'Okay, let us get started with the weekly sync.',
+  'The new onboarding flow is ready for review.',
+  'We cut the model download step from three screens to one.',
+  'Support tickets about setup went down by about a third.',
+  'Next we need to decide whether to keep the legacy import.',
+  'I would keep it for one more release and then remove it.',
+  'Ana will draft the release notes by Friday.',
+  'Ben is looking at the transcription speed on older laptops.',
+  'The budget for next quarter stays at the current level.',
+  'Can we move the design review to Tuesday afternoon?',
+  'Tuesday works for me, I will send an updated invite.',
+  'Any other topics before we wrap up?',
+  'Thanks everyone, see you next week.',
+];
+
+const SUMMARY_MARKDOWN = `## Summary
+The team reviewed the new onboarding flow and agreed to ship it in the next release.
+
+## Decisions
+- Ship the simplified **model download** step
+- Keep the legacy import for one more release
+- Keep the budget for next quarter flat
+
+## Action items
+| Owner | Task | Due |
+| --- | --- | --- |
+| Ana | Draft the release notes | Friday |
+| Ben | Measure transcription speed on older laptops | Next sync |
+
+## Follow-ups
+- [x] Share the recording with the team
+- [ ] Move the design review to Tuesday
+
+> Synthetic sample data from the development mock.`;
+
+interface MockSegment {
+  id: string;
+  text: string;
+  timestamp: string;
+  audio_start_time: number;
+  audio_end_time: number;
+  duration: number;
+  confidence: number;
+}
+
+interface MockSummary {
+  status: 'idle' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  start: string | null;
+  data: unknown;
+  error: string | null;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+interface MockMeeting {
+  id: string;
+  title: string;
+  created_at: string;
+  folder_path: string;
+  transcripts: MockSegment[];
+  summary: MockSummary;
+  summaryLanguage: string | null;
+}
+
+function makeSegments(count: number, offset = 0): MockSegment[] {
+  return Array.from({ length: count }, (_, i) => {
+    const start = i * 7;
+    return {
+      id: `seg-${offset}-${i}`,
+      text: SENTENCES[(i + offset) % SENTENCES.length],
+      timestamp: new Date(Date.now() - (count - i) * 7000).toISOString(),
+      audio_start_time: start,
+      audio_end_time: start + 6,
+      duration: 6,
+      confidence: 0.55 + ((i * 37) % 45) / 100,
+    };
+  });
+}
+
+function makeMeeting(id: string, title: string, ageMs: number, segments: number, withSummary: boolean): MockMeeting {
+  return {
+    id,
+    title,
+    created_at: new Date(Date.now() - ageMs).toISOString(),
+    folder_path: `/mock/recordings/${id}`,
+    transcripts: makeSegments(segments, id.length),
+    summary: withSummary
+      ? {
+          status: 'completed',
+          start: new Date(Date.now() - ageMs + 60_000).toISOString(),
+          data: { markdown: SUMMARY_MARKDOWN },
+          error: null,
+        }
+      : { status: 'idle', start: null, data: null, error: null },
+    summaryLanguage: null,
+  };
+}
+
+function parseFlags() {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    onboarding: params.get('onboarding') === '1',
+    recording: params.get('recording') === '1',
+  };
+}
+
+export function installTauriMock(): void {
+  const w = window as any;
+  if (w.__TAURI_INTERNALS__?.invoke) return;
+
+  const flags = parseFlags();
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // ---------------------------------------------------------------- callbacks and events
+  const callbacks = new Map<number, Callback>();
+  const listeners = new Map<string, Set<number>>();
+  let nextCallbackId = 1;
+
+  const transformCallback = (fn?: Callback, once = false): number => {
+    const id = nextCallbackId++;
+    callbacks.set(id, (data) => {
+      if (once) callbacks.delete(id);
+      fn?.(data);
+    });
+    return id;
+  };
+
+  const emit = (event: string, payload?: unknown) => {
+    for (const id of listeners.get(event) ?? []) {
+      callbacks.get(id)?.({ event, id, payload });
+    }
+  };
+
+  // ---------------------------------------------------------------- synthetic state
+  const meetings: MockMeeting[] = [
+    makeMeeting('mock-1', 'Weekly product sync', 1 * HOUR, 60, true),
+    makeMeeting('mock-2', 'Design review: onboarding flow', 3 * HOUR, 24, false),
+    makeMeeting('mock-3', 'Customer call (sample)', 1 * DAY + 2 * HOUR, 18, true),
+    makeMeeting('mock-4', 'Sprint planning', 3 * DAY, 40, false),
+    makeMeeting('mock-5', 'Quarterly review', 20 * DAY, 12, true),
+    makeMeeting('mock-6', 'Empty recording', 45 * DAY, 0, false),
+  ];
+  let meetingCounter = meetings.length;
+  const findMeeting = (id: string) => meetings.find((m) => m.id === id);
+
+  let onboardingCompleted = !flags.onboarding;
+  const store = new Map<string, unknown>([['show_recording_notification', true]]);
+
+  let modelConfig: Args = {
+    provider: 'builtin-ai',
+    model: 'gemma3:1b',
+    whisperModel: 'large-v3-turbo',
+    apiKey: null,
+    ollamaEndpoint: null,
+  };
+  let transcriptConfig: Args = { provider: 'parakeet', model: 'parakeet-tdt-0.6b-v3-int8', apiKey: null };
+  let customOpenAI: Args | null = null;
+  let audioBackend = 'coreaudio';
+  let recordingPreferences: Args = {
+    save_folder: '/mock/recordings',
+    auto_save: true,
+    file_format: 'mp4',
+    device_selection_version: [1, 1],
+    preferred_mic_device: null,
+    preferred_system_device: null,
+  };
+  let notificationSettings: Args = {
+    recording_notifications: true,
+    time_based_reminders: false,
+    meeting_reminders: false,
+    respect_do_not_disturb: true,
+    notification_sound: false,
+    system_permission_granted: true,
+    consent_given: true,
+    manual_dnd_mode: false,
+    notification_preferences: {
+      show_recording_started: true,
+      show_recording_stopped: true,
+      show_recording_paused: false,
+      show_recording_resumed: false,
+      show_transcription_complete: false,
+      show_meeting_reminders: false,
+      show_system_errors: true,
+      meeting_reminder_minutes: [],
+    },
+  };
+
+  const parakeetModels: Args[] = [
+    { name: 'parakeet-tdt-0.6b-v3-int8', path: '', size_mb: 670, quantization: 'Int8', speed: 'Ultra Fast', status: flags.onboarding ? 'Missing' : 'Available', description: 'Recommended. Fast and accurate.' },
+    { name: 'parakeet-tdt-0.6b-v3-fp32', path: '', size_mb: 2554, quantization: 'FP32', speed: 'Fast', status: 'Missing', description: 'Full precision.' },
+  ];
+  const whisperModels: Args[] = [
+    { name: 'tiny', path: '', size_mb: 39, accuracy: 'Decent', speed: 'Very Fast', status: 'Missing', description: 'Smallest model.' },
+    { name: 'small', path: '', size_mb: 466, accuracy: 'Good', speed: 'Medium', status: 'Missing', description: 'Balanced.' },
+    { name: 'large-v3-turbo', path: '', size_mb: 1549, accuracy: 'High', speed: 'Medium', status: 'Available', description: 'High accuracy.' },
+    { name: 'medium-q5_0', path: '', size_mb: 514, accuracy: 'High', speed: 'Medium', status: 'Missing', description: 'Quantized.' },
+  ];
+  const builtinModels: Args[] = [
+    { name: 'gemma3:1b', display_name: 'Gemma 3 1B (Fast)', status: { type: flags.onboarding ? 'not_downloaded' : 'available' }, path: '', size_mb: 806, context_size: 32768, description: 'Small and fast.', gguf_file: 'gemma3-1b.gguf' },
+    { name: 'gemma3:4b', display_name: 'Gemma 3 4B (Balanced)', status: { type: 'not_downloaded' }, path: '', size_mb: 2490, context_size: 32768, description: 'Better summaries, slower.', gguf_file: 'gemma3-4b.gguf' },
+  ];
+  const ollamaModels: Args[] = [
+    { name: 'llama3.2:latest', id: 'mock-a', size: '2.0 GB', modified: '2 weeks ago' },
+    { name: 'gemma3:1b', id: 'mock-b', size: '815 MB', modified: '1 month ago' },
+  ];
+
+  // ---------------------------------------------------------------- simulated downloads
+  function simulateDownload(totalMb: number, onTick: (progress: number, downloadedMb: number) => void, ms = 5000) {
+    return new Promise<void>((resolve) => {
+      const steps = 20;
+      let step = 0;
+      const timer = setInterval(() => {
+        step += 1;
+        const progress = Math.min(100, Math.round((step / steps) * 100));
+        onTick(progress, Math.round((totalMb * progress) / 100));
+        if (step >= steps) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, ms / steps);
+    });
+  }
+
+  // ---------------------------------------------------------------- recording simulation
+  const rec = {
+    active: false,
+    paused: false,
+    seconds: 0,
+    seq: 0,
+    title: null as string | null,
+    segments: [] as MockSegment[],
+    clock: null as ReturnType<typeof setInterval> | null,
+    speech: null as ReturnType<typeof setInterval> | null,
+  };
+
+  function speak() {
+    if (!rec.active || rec.paused) return;
+    rec.seq += 1;
+    const start = Math.max(0, rec.seconds - 3);
+    const segment: MockSegment = {
+      id: `live-${rec.seq}`,
+      text: SENTENCES[(rec.seq - 1) % SENTENCES.length],
+      timestamp: new Date().toISOString(),
+      audio_start_time: start,
+      audio_end_time: rec.seconds,
+      duration: rec.seconds - start,
+      confidence: 0.6 + ((rec.seq * 13) % 40) / 100,
+    };
+    rec.segments.push(segment);
+    emit('transcript-update', {
+      text: segment.text,
+      timestamp: segment.timestamp,
+      source: 'Audio',
+      sequence_id: rec.seq,
+      chunk_start_time: start,
+      is_partial: false,
+      confidence: segment.confidence,
+      audio_start_time: segment.audio_start_time,
+      audio_end_time: segment.audio_end_time,
+      duration: segment.duration,
+    });
+  }
+
+  function beginRecording(title: string | null) {
+    rec.active = true;
+    rec.paused = false;
+    rec.seconds = 0;
+    rec.seq = 0;
+    rec.segments = [];
+    rec.title = title || 'Meeting (mock)';
+    rec.clock = setInterval(() => {
+      if (!rec.paused) rec.seconds += 1;
+    }, 1000);
+    rec.speech = setInterval(speak, 2500);
+  }
+
+  function endRecording() {
+    rec.active = false;
+    rec.paused = false;
+    if (rec.clock) clearInterval(rec.clock);
+    if (rec.speech) clearInterval(rec.speech);
+    rec.clock = rec.speech = null;
+  }
+
+  if (flags.recording && onboardingCompleted) {
+    beginRecording('Product sync (sample)');
+    rec.seconds = 42;
+    setTimeout(() => emit('recording-started', { message: 'Recording started', devices: ['Mock Microphone', 'Mock System Audio'], workers: 1 }), 300);
+  }
+
+  // ---------------------------------------------------------------- command handlers
+  const summaryResponse = (m: MockMeeting) => ({
+    status: m.summary.status,
+    meetingName: m.title,
+    meeting_id: m.id,
+    start: m.summary.start,
+    end: m.summary.status === 'completed' ? m.summary.start : null,
+    data: m.summary.data,
+    error: m.summary.error,
+  });
+
+  const handlers: Record<string, (args: Args) => unknown> = {
+    // Event plugin
+    'plugin:event|listen': ({ event, handler }) => {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event)!.add(handler);
+      return handler;
+    },
+    'plugin:event|unlisten': ({ event, eventId }) => {
+      listeners.get(event)?.delete(eventId);
+      return null;
+    },
+    'plugin:event|emit': ({ event, payload }) => {
+      emit(event, payload);
+      return null;
+    },
+    'plugin:event|emit_to': ({ event, payload }) => {
+      emit(event, payload);
+      return null;
+    },
+
+    // Core plugins
+    'plugin:app|version': () => '0.5.0-mock',
+    'plugin:app|name': () => 'Swaraloka',
+    'plugin:app|tauri_version': () => '2.0.0',
+    'plugin:path|resolve_directory': () => '/mock/app-data',
+    'plugin:store|load': () => 1,
+    'plugin:store|get_store': () => 1,
+    'plugin:store|get': ({ key }) => [store.get(key) ?? null, store.has(key)],
+    'plugin:store|set': ({ key, value }) => {
+      store.set(key, value);
+      return null;
+    },
+    'plugin:store|save': () => null,
+
+    // Onboarding and database
+    get_onboarding_status: () =>
+      onboardingCompleted
+        ? {
+            version: '1.0',
+            completed: true,
+            current_step: 4,
+            model_status: { parakeet: 'downloaded', summary: 'downloaded', selected_summary_model: 'gemma3:1b' },
+            last_updated: new Date().toISOString(),
+          }
+        : null,
+    save_onboarding_status_cmd: () => null,
+    complete_onboarding: async () => {
+      await sleep(600);
+      onboardingCompleted = true;
+      // A reload would lose the ?onboarding flag only if it is removed from the URL.
+      const url = new URL(window.location.href);
+      url.searchParams.delete('onboarding');
+      window.history.replaceState(window.history.state, '', url);
+      return null;
+    },
+    check_first_launch: () => flags.onboarding,
+    check_homebrew_database: () => null,
+    check_default_legacy_database: () => null,
+    initialize_fresh_database: () => null,
+    import_and_initialize_database: () => null,
+    trigger_microphone_permission: async () => {
+      await sleep(400);
+      return true;
+    },
+    trigger_system_audio_permission_command: async () => {
+      await sleep(400);
+      return true;
+    },
+    open_system_settings: () => null,
+
+    // Meetings
+    api_get_meetings: () =>
+      [...meetings]
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map((m) => ({ id: m.id, title: m.title, created_at: m.created_at })),
+    api_search_transcripts: ({ query }) => {
+      const q = String(query ?? '').toLowerCase().trim();
+      if (!q) return [];
+      return meetings.flatMap((m) => {
+        const hit = m.transcripts.find((t) => t.text.toLowerCase().includes(q));
+        return hit ? [{ id: m.id, title: m.title, matchContext: hit.text, timestamp: hit.timestamp }] : [];
+      });
+    },
+    api_get_meeting: ({ meetingId }) => {
+      const m = findMeeting(meetingId);
+      if (!m) throw 'Meeting not found';
+      return { id: m.id, title: m.title, created_at: m.created_at, updated_at: m.created_at, transcripts: m.transcripts };
+    },
+    api_get_meeting_metadata: ({ meetingId }) => {
+      const m = findMeeting(meetingId);
+      if (!m) throw 'Meeting not found';
+      return { id: m.id, title: m.title, created_at: m.created_at, updated_at: m.created_at, folder_path: m.folder_path };
+    },
+    api_get_meeting_transcripts: ({ meetingId, limit = 100, offset = 0 }) => {
+      const all = findMeeting(meetingId)?.transcripts ?? [];
+      return { transcripts: all.slice(offset, offset + limit), total_count: all.length, has_more: offset + limit < all.length };
+    },
+    api_save_meeting_title: ({ meetingId, title }) => {
+      const m = findMeeting(meetingId);
+      if (m) m.title = title;
+      return { message: 'Meeting title saved' };
+    },
+    api_delete_meeting: ({ meetingId }) => {
+      const index = meetings.findIndex((m) => m.id === meetingId);
+      if (index === -1) throw 'Meeting not found';
+      meetings.splice(index, 1);
+      return { status: 'success', message: 'Meeting deleted' };
+    },
+    api_save_transcript: ({ meetingTitle, transcripts }) => {
+      meetingCounter += 1;
+      const id = `mock-${meetingCounter}`;
+      const meeting = makeMeeting(id, meetingTitle || 'Meeting (mock)', 0, 0, false);
+      meeting.transcripts = (transcripts as MockSegment[] | undefined)?.length ? (transcripts as MockSegment[]) : rec.segments;
+      meetings.unshift(meeting);
+      return { status: 'success', message: 'Transcript saved', meeting_id: id };
+    },
+    open_meeting_folder: () => null,
+    open_external_url: () => null,
+    open_recordings_folder: () => null,
+    open_database_folder: () => null,
+    open_models_folder: () => null,
+    open_parakeet_models_folder: () => null,
+
+    // Summaries
+    api_list_templates: () => [
+      { id: 'standard_meeting', name: 'Standard meeting', description: 'Summary, decisions and action items' },
+      { id: 'daily_standup', name: 'Daily standup', description: 'Yesterday, today, blockers' },
+    ],
+    api_get_summary: ({ meetingId }) => {
+      const m = findMeeting(meetingId);
+      if (!m) return { status: 'idle', meetingName: null, meeting_id: meetingId, start: null, end: null, data: null, error: null };
+      return summaryResponse(m);
+    },
+    api_process_transcript: ({ meetingId }) => {
+      const m = findMeeting(meetingId);
+      if (!m) throw 'Meeting not found';
+      const processId = new Date().toISOString();
+      if (m.summary.timer) clearTimeout(m.summary.timer);
+      m.summary = { status: 'processing', start: processId, data: null, error: null };
+      m.summary.timer = setTimeout(() => {
+        if (m.summary.start !== processId || m.summary.status !== 'processing') return;
+        m.summary = { status: 'completed', start: processId, data: { markdown: SUMMARY_MARKDOWN }, error: null };
+      }, 4000);
+      return { message: 'Summary generation started', process_id: processId };
+    },
+    api_cancel_summary: ({ meetingId }) => {
+      const m = findMeeting(meetingId);
+      if (m) {
+        if (m.summary.timer) clearTimeout(m.summary.timer);
+        m.summary = { ...m.summary, status: 'cancelled', timer: undefined };
+      }
+      return { cancelled: true, message: 'Cancelled', meeting_id: meetingId };
+    },
+    api_save_meeting_summary: ({ meetingId, summary }) => {
+      const m = findMeeting(meetingId);
+      if (m) m.summary = { status: 'completed', start: m.summary.start ?? new Date().toISOString(), data: summary, error: null };
+      return { message: 'Summary saved' };
+    },
+    api_get_meeting_summary_language: ({ meetingId }) => ({ language: findMeeting(meetingId)?.summaryLanguage ?? null, storage: 'metadata' }),
+    api_save_meeting_summary_language: ({ meetingId, summaryLanguage }) => {
+      const m = findMeeting(meetingId);
+      if (m) m.summaryLanguage = summaryLanguage ?? null;
+      return { language: summaryLanguage ?? null, storage: 'metadata' };
+    },
+    api_get_meeting_detected_summary_language: () => ({ language: 'en', storage: 'metadata' }),
+    api_save_meeting_detected_summary_language: ({ detectedSummaryLanguage }) => ({ language: detectedSummaryLanguage ?? null, storage: 'metadata' }),
+    api_detect_transcript_summary_language: () => ({ language: 'en', reason: 'detected' }),
+
+    // Model and provider configuration
+    api_get_model_config: () => modelConfig,
+    api_save_model_config: (args) => {
+      modelConfig = { ...args };
+      return { status: 'success', message: 'Saved' };
+    },
+    api_get_api_key: () => '',
+    api_get_transcript_config: () => transcriptConfig,
+    api_save_transcript_config: (args) => {
+      transcriptConfig = { ...args };
+      return { status: 'success', message: 'Saved' };
+    },
+    api_get_transcript_api_key: () => '',
+    api_get_custom_openai_config: () => customOpenAI,
+    api_save_custom_openai_config: (args) => {
+      customOpenAI = { ...args };
+      return { status: 'success', message: 'Saved' };
+    },
+    api_test_custom_openai_connection: async () => {
+      await sleep(500);
+      return { status: 'success', message: 'Connection works (mock)', http_status: 200 };
+    },
+    get_ollama_models: () => ollamaModels,
+    pull_ollama_model: async ({ modelName }) => {
+      await simulateDownload(1000, (progress) => emit('ollama-model-download-progress', { modelName, progress }));
+      ollamaModels.push({ name: modelName, id: `mock-${ollamaModels.length}`, size: '1.0 GB', modified: 'just now' });
+      emit('ollama-model-download-complete', { modelName });
+      return null;
+    },
+    delete_ollama_model: ({ modelName }) => {
+      const index = ollamaModels.findIndex((m) => m.name === modelName);
+      if (index !== -1) ollamaModels.splice(index, 1);
+      return null;
+    },
+    get_openai_models: () => [{ id: 'mock-openai-model' }],
+    get_anthropic_models: () => [{ id: 'mock-anthropic-model', display_name: 'Mock model' }],
+    get_groq_models: () => [{ id: 'mock-groq-model', owned_by: null }],
+    get_openrouter_models: () => [{ id: 'mock/openrouter-model', name: 'Mock model', context_length: 32768, prompt_price: null, completion_price: null }],
+
+    // Built-in summary models
+    builtin_ai_list_models: () => builtinModels,
+    builtin_ai_get_recommended_model: () => 'gemma3:1b',
+    builtin_ai_is_model_ready: ({ modelName }) => builtinModels.some((m) => m.name === modelName && m.status.type === 'available'),
+    builtin_ai_download_model: async ({ modelName }) => {
+      const model = builtinModels.find((m) => m.name === modelName);
+      if (!model) throw 'Unknown model';
+      await simulateDownload(model.size_mb, (progress, downloaded_mb) => {
+        model.status = { type: 'downloading', progress };
+        emit('builtin-ai-download-progress', {
+          model: modelName,
+          progress,
+          downloaded_mb,
+          total_mb: model.size_mb,
+          speed_mbps: 42,
+          status: progress >= 100 ? 'completed' : 'downloading',
+        });
+      }, 6000);
+      model.status = { type: 'available' };
+      return null;
+    },
+    builtin_ai_cancel_download: ({ modelName }) => {
+      emit('builtin-ai-download-progress', { model: modelName, progress: 0, status: 'cancelled' });
+      return null;
+    },
+    builtin_ai_delete_model: ({ modelName }) => {
+      const model = builtinModels.find((m) => m.name === modelName);
+      if (model) model.status = { type: 'not_downloaded' };
+      return null;
+    },
+
+    // Parakeet
+    parakeet_init: () => null,
+    parakeet_has_available_models: () => parakeetModels.some((m) => m.status === 'Available'),
+    parakeet_get_available_models: () => parakeetModels,
+    parakeet_download_model: async ({ modelName }) => {
+      const model = parakeetModels.find((m) => m.name === modelName);
+      if (!model) throw 'Unknown model';
+      await simulateDownload(model.size_mb, (progress, downloaded_mb) => {
+        model.status = { Downloading: { progress } };
+        emit('parakeet-model-download-progress', {
+          modelName,
+          progress,
+          downloaded_bytes: downloaded_mb * 1_048_576,
+          total_bytes: model.size_mb * 1_048_576,
+          downloaded_mb,
+          total_mb: model.size_mb,
+          speed_mbps: 38,
+          status: progress >= 100 ? 'completed' : 'downloading',
+        });
+      });
+      model.status = 'Available';
+      emit('parakeet-model-download-complete', { modelName });
+      return null;
+    },
+    parakeet_retry_download: (args) => handlers.parakeet_download_model(args),
+    parakeet_cancel_download: () => 'cancelled',
+    parakeet_delete_corrupted_model: () => 'deleted',
+
+    // Whisper
+    whisper_init: () => null,
+    whisper_has_available_models: () => whisperModels.some((m) => m.status === 'Available'),
+    whisper_get_available_models: () => whisperModels,
+    whisper_get_models_directory: () => '/mock/app-data/models',
+    whisper_download_model: async ({ modelName }) => {
+      const model = whisperModels.find((m) => m.name === modelName);
+      if (!model) throw 'Unknown model';
+      await simulateDownload(model.size_mb, (progress) => {
+        model.status = { Downloading: { progress } };
+        emit('model-download-progress', { modelName, progress });
+      });
+      model.status = 'Available';
+      emit('model-download-complete', { modelName });
+      return null;
+    },
+    whisper_cancel_download: () => 'cancelled',
+    whisper_delete_corrupted_model: () => 'deleted',
+
+    // Devices, folders, preferences
+    get_audio_devices: () => [
+      { name: 'Mock Microphone', device_type: 'Input', is_default: true },
+      { name: 'Mock USB Headset', device_type: 'Input', is_default: false },
+      { name: 'Mock System Audio', device_type: 'Output', is_default: true },
+    ],
+    get_audio_backend_info: () => [
+      { id: 'coreaudio', name: 'Core Audio', description: 'Captures system audio with a Core Audio process tap.' },
+      { id: 'screencapturekit', name: 'ScreenCaptureKit', description: 'Captures system audio through ScreenCaptureKit.' },
+    ],
+    get_current_audio_backend: () => audioBackend,
+    set_audio_backend: ({ backend }) => {
+      audioBackend = backend;
+      return null;
+    },
+    get_recording_preferences: () => recordingPreferences,
+    set_recording_preferences: ({ preferences }) => {
+      recordingPreferences = { ...preferences };
+      return null;
+    },
+    get_default_recordings_folder_path: () => '/mock/recordings',
+    get_database_directory: () => '/mock/app-data',
+    set_language_preference: () => null,
+    get_notification_settings: () => notificationSettings,
+    set_notification_settings: ({ settings }) => {
+      notificationSettings = { ...settings };
+      return null;
+    },
+
+    // Recording lifecycle
+    is_recording: () => rec.active,
+    get_recording_state: () => ({
+      is_recording: rec.active,
+      is_paused: rec.paused,
+      is_active: rec.active && !rec.paused,
+      recording_duration: rec.active ? rec.seconds : null,
+      active_duration: rec.active ? rec.seconds : null,
+      total_pause_duration: 0,
+      current_pause_duration: null,
+    }),
+    get_recording_meeting_name: () => (rec.active ? rec.title : null),
+    get_meeting_folder_path: () => (rec.active ? '/mock/recordings/live' : null),
+    get_transcript_history: () =>
+      rec.segments.map((s, i) => ({
+        id: s.id,
+        text: s.text,
+        audio_start_time: s.audio_start_time,
+        audio_end_time: s.audio_end_time,
+        duration: s.duration,
+        display_time: s.timestamp,
+        confidence: s.confidence,
+        sequence_id: i + 1,
+      })),
+    get_transcription_status: () => ({ chunks_in_queue: 0, is_processing: false, last_activity_ms: 0 }),
+    start_recording_with_devices_and_meeting: async ({ meetingName }) => {
+      if (rec.active) throw 'Recording already in progress';
+      emit('recording-starting', { message: 'Starting recording' });
+      await sleep(500);
+      beginRecording(meetingName ?? null);
+      emit('recording-started', { message: 'Recording started', devices: ['Mock Microphone', 'Mock System Audio'], workers: 1 });
+      return null;
+    },
+    pause_recording: () => {
+      rec.paused = true;
+      emit('recording-paused', { message: 'Recording paused' });
+      return null;
+    },
+    resume_recording: () => {
+      rec.paused = false;
+      emit('recording-resumed', { message: 'Recording resumed' });
+      return null;
+    },
+    stop_recording: async () => {
+      if (!rec.active) throw 'No recording in progress';
+      const stages: Array<[string, number]> = [
+        ['stopping_audio', 20],
+        ['processing_transcripts', 40],
+        ['unloading_model', 70],
+        ['finalizing', 90],
+        ['complete', 100],
+      ];
+      if (rec.speech) clearInterval(rec.speech);
+      for (const [stage, progress] of stages) {
+        emit('recording-shutdown-progress', { stage, message: stage.replace(/_/g, ' '), progress });
+        await sleep(300);
+      }
+      const name = rec.title;
+      endRecording();
+      emit('recording-stopped', { message: 'Recording stopped', folder_path: '/mock/recordings/live', meeting_name: name });
+      return 'stopped';
+    },
+
+    // Crash recovery
+    has_audio_checkpoints: () => false,
+    recover_audio_from_checkpoints: () => ({ status: 'none', chunk_count: 0, estimated_duration_seconds: 0, audio_file_path: null, message: 'Nothing to recover' }),
+    cleanup_checkpoints: () => null,
+
+    // Import and retranscription (beta)
+    select_and_validate_audio_command: () => ({
+      path: '/mock/audio/sample-interview.m4a',
+      filename: 'sample-interview.m4a',
+      duration_seconds: 754,
+      size_bytes: 6_200_000,
+      format: 'm4a',
+    }),
+    validate_audio_file_command: ({ path }) => ({
+      path,
+      filename: String(path).split(/[\\/]/).pop() ?? 'audio',
+      duration_seconds: 300,
+      size_bytes: 2_400_000,
+      format: String(path).split('.').pop() ?? 'wav',
+    }),
+    start_import_audio_command: ({ title }) => {
+      void (async () => {
+        for (const p of [10, 35, 60, 85, 100]) {
+          await sleep(500);
+          emit('import-progress', { stage: p < 100 ? 'transcribing' : 'saving', progress_percentage: p, message: `Transcribing audio (${p}%)` });
+        }
+        meetingCounter += 1;
+        const id = `mock-${meetingCounter}`;
+        meetings.unshift(makeMeeting(id, title || 'Imported audio', 0, 20, false));
+        emit('import-complete', { meeting_id: id, title, segments_count: 20, duration_seconds: 300 });
+      })();
+      return { message: 'Import started' };
+    },
+    cancel_import_command: () => null,
+    start_retranscription_command: ({ meetingId }) => {
+      void (async () => {
+        for (const p of [15, 45, 75, 100]) {
+          await sleep(500);
+          emit('retranscription-progress', { meeting_id: meetingId, stage: 'transcribing', progress_percentage: p, message: `Transcribing audio (${p}%)` });
+        }
+        emit('retranscription-complete', { meeting_id: meetingId, segments_count: findMeeting(meetingId)?.transcripts.length ?? 0, duration_seconds: 300, language: null });
+      })();
+      return { meeting_id: meetingId, message: 'Retranscription started' };
+    },
+    cancel_retranscription_command: () => null,
+
+    // Audio level monitoring (synthetic levels are not generated)
+    start_audio_level_monitoring: () => null,
+    stop_audio_level_monitoring: () => null,
+  };
+
+  async function invoke(cmd: string, args: Args = {}): Promise<unknown> {
+    const handler = handlers[cmd];
+    if (handler) {
+      // Return copies so the UI cannot mutate the mock's state by accident.
+      const result = await handler(args);
+      return result === undefined ? null : JSON.parse(JSON.stringify(result));
+    }
+    if (cmd.startsWith('plugin:')) return null;
+    console.warn(`[tauri-mock] Unhandled command: ${cmd}`);
+    return null;
+  }
+
+  w.__TAURI_INTERNALS__ = {
+    invoke,
+    transformCallback,
+    unregisterCallback: (id: number) => callbacks.delete(id),
+    runCallback: (id: number, data: unknown) => callbacks.get(id)?.(data),
+    callbacks,
+    convertFileSrc: (filePath: string) => filePath,
+    metadata: {
+      currentWindow: { label: 'main' },
+      currentWebview: { windowLabel: 'main', label: 'main' },
+    },
+    plugins: { path: { sep: '/', delimiter: ':' } },
+  };
+  w.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: (_event: string, id: number) => callbacks.delete(id),
+  };
+  // Lets a developer push events from the console, for example
+  // __tauriMock.emit('transcription-error', { error: 'x', userMessage: 'y', actionable: false, phase: 'active' }).
+  w.__tauriMock = { emit, meetings, rec };
+
+  console.info('[tauri-mock] Synthetic native layer installed. Flags:', flags);
+}

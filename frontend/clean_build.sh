@@ -35,18 +35,17 @@ rm -rf target/
 rm -rf src-tauri/target
 rm -rf src-tauri/gen
 
-# Clean up npm, pnp and next
-echo "Cleaning up npm, pnp and next..."
+# Clean up dependencies and the Vite build output
+echo "Cleaning up dependencies and build output..."
 rm -rf node_modules
-rm -rf .next
 rm -rf .pnp.cjs
 rm -rf out
 
 echo "Installing dependencies..."
 pnpm install
 
-# Build the Next.js application first
-echo "Building Next.js application..."
+# Build the UI (Vite) first
+echo "Building the UI..."
 pnpm run build
 
 # Set environment variables for the build

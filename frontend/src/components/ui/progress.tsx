@@ -1,28 +1,45 @@
-"use client"
+import { forwardRef, type HTMLAttributes } from 'react';
+import { clsx } from 'clsx';
 
-import * as React from "react"
-import * as ProgressPrimitive from "@radix-ui/react-progress"
+export interface ProgressProps extends HTMLAttributes<HTMLDivElement> {
+  /** 0..max. Leave undefined or null for an indeterminate bar. */
+  value?: number | null;
+  max?: number;
+  /** Extra classes for the filled part. */
+  indicatorClassName?: string;
+  /** Accessible name, for example "Downloading model". */
+  label?: string;
+}
 
-import { cn } from "@/lib/utils"
+/** Thin progress bar (determinate or indeterminate): an --ink fill on a --subtle track. */
+export const Progress = forwardRef<HTMLDivElement, ProgressProps>(function Progress(
+  { value, max = 100, indicatorClassName, label, className, ...props },
+  ref,
+) {
+  const determinate = typeof value === 'number' && Number.isFinite(value);
+  const percent = determinate ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
+  return (
+    <div
+      ref={ref}
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={max}
+      aria-valuenow={determinate ? Math.round(value) : undefined}
+      data-state={determinate ? (percent >= 100 ? 'complete' : 'loading') : 'indeterminate'}
+      className={clsx('relative h-1 w-full overflow-hidden rounded-full bg-ink/10', className)}
+      {...props}
+    >
+      <div
+        className={clsx(
+          'h-full rounded-full bg-ink',
+          determinate ? 'transition-[width] duration-300 ease-out' : 'progress-indeterminate w-2/5',
+          indicatorClassName,
+        )}
+        style={determinate ? { width: `${percent}%` } : undefined}
+      />
+    </div>
+  );
+});
 
-const Progress = React.forwardRef<
-  React.ElementRef<typeof ProgressPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof ProgressPrimitive.Root>
->(({ className, value, ...props }, ref) => (
-  <ProgressPrimitive.Root
-    ref={ref}
-    className={cn(
-      "relative h-2 w-full overflow-hidden rounded-full bg-primary/20",
-      className
-    )}
-    {...props}
-  >
-    <ProgressPrimitive.Indicator
-      className="h-full w-full flex-1 bg-primary transition-all"
-      style={{ transform: `translateX(-${100 - (value || 0)}%)` }}
-    />
-  </ProgressPrimitive.Root>
-))
-Progress.displayName = ProgressPrimitive.Root.displayName
-
-export { Progress }
+export default Progress;

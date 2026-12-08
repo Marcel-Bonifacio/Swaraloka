@@ -1,29 +1,51 @@
-"use client"
+import { forwardRef, useState, type ButtonHTMLAttributes } from 'react';
+import { clsx } from 'clsx';
 
-import * as React from "react"
-import * as SwitchPrimitives from "@radix-ui/react-switch"
+export interface SwitchProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onChange' | 'value'> {
+  checked?: boolean;
+  defaultChecked?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+}
 
-import { cn } from "@/lib/utils"
-
-const Switch = React.forwardRef<
-  React.ElementRef<typeof SwitchPrimitives.Root>,
-  React.ComponentPropsWithoutRef<typeof SwitchPrimitives.Root>
->(({ className, ...props }, ref) => (
-  <SwitchPrimitives.Root
-    className={cn(
-      "peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input",
-      className
-    )}
-    {...props}
-    ref={ref}
-  >
-    <SwitchPrimitives.Thumb
-      className={cn(
-        "pointer-events-none block h-4 w-4 rounded-full bg-background shadow-lg ring-0 transition-transform data-[state=checked]:translate-x-4 data-[state=unchecked]:translate-x-0"
+/** iOS-style on/off switch: a <button role="switch"> so it works with <label htmlFor>. */
+export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch(
+  { checked, defaultChecked = false, onCheckedChange, disabled, className, onClick, ...props },
+  ref,
+) {
+  const [internal, setInternal] = useState(defaultChecked);
+  const isOn = checked ?? internal;
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="switch"
+      aria-checked={isOn}
+      data-state={isOn ? 'checked' : 'unchecked'}
+      disabled={disabled}
+      onClick={(event) => {
+        onClick?.(event);
+        if (event.defaultPrevented) return;
+        if (checked === undefined) setInternal(!isOn);
+        onCheckedChange?.(!isOn);
+      }}
+      className={clsx(
+        // iOS style: green (--ok) when on, --border when off.
+        'relative inline-flex h-[22px] w-[38px] shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-150 ease-out',
+        'disabled:cursor-not-allowed disabled:opacity-40',
+        isOn ? 'bg-ok' : 'bg-border',
+        className,
       )}
-    />
-  </SwitchPrimitives.Root>
-))
-Switch.displayName = SwitchPrimitives.Root.displayName
+      {...props}
+    >
+      <span
+        aria-hidden="true"
+        className={clsx(
+          'pointer-events-none block size-[18px] rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.2),0_2px_6px_rgb(0_0_0/0.1)] dark:shadow-none transition-transform duration-150 ease-out',
+          isOn ? 'translate-x-4' : 'translate-x-0',
+        )}
+      />
+    </button>
+  );
+});
 
-export { Switch }
+export default Switch;
