@@ -155,7 +155,7 @@ pub fn system_info() -> SystemInfo {
     *SYSTEM_INFO.get_or_init(|| {
         let info = SystemInfo {
             total_ram_gb: detect_total_ram_gb(),
-            supports_parakeet: cpu_supports_parakeet(),
+            supports_parakeet: cpu_has_avx2(),
         };
         info!(
             "Hardware: {:.1} GB RAM, Parakeet supported: {}",
@@ -184,7 +184,8 @@ pub fn detect_total_ram_gb() -> f64 {
     bytes as f64 / (1024.0 * 1024.0 * 1024.0)
 }
 
-fn cpu_supports_parakeet() -> bool {
+/// AVX2 is what Parakeet's runtime and the standard Windows build need.
+fn cpu_has_avx2() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::arch::is_x86_feature_detected!("avx2")
@@ -193,6 +194,21 @@ fn cpu_supports_parakeet() -> bool {
     {
         true
     }
+}
+
+/// CPU baseline of this build, set by the release workflow: `avx2` for the
+/// standard Windows build and `older-cpus` for the one without AVX. Unset in
+/// local builds, which are made for the machine that builds them.
+const CPU_BASELINE: Option<&str> = option_env!("SWARALOKA_CPU_BASELINE");
+
+fn build_requires_avx2(baseline: Option<&str>) -> bool {
+    baseline == Some("avx2")
+}
+
+/// True when this copy was built for AVX2 and the CPU lacks it: transcripts
+/// and summaries would stop with an illegal-instruction error.
+pub fn needs_older_cpu_build() -> bool {
+    build_requires_avx2(CPU_BASELINE) && !system_info().supports_parakeet
 }
 
 // ============================================================================
@@ -402,6 +418,13 @@ mod tests {
         assert!(crate::config::WHISPER_MODEL_CATALOG
             .iter()
             .any(|(name, ..)| *name == NO_AVX2_SPEECH.1));
+    }
+
+    #[test]
+    fn only_the_avx2_build_requires_avx2() {
+        assert!(build_requires_avx2(Some("avx2")));
+        assert!(!build_requires_avx2(Some("older-cpus")));
+        assert!(!build_requires_avx2(None));
     }
 
     #[test]

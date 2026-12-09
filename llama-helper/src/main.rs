@@ -13,6 +13,7 @@ use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::{AddBos, LlamaModel};
+use llama_cpp_2::LlamaBackendDeviceType;
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -128,154 +129,122 @@ impl SamplingConfig {
 }
 
 // ============================================================================
-// VRAM Detection and GPU Layer Calculation
+// GPU memory and layer offload
 // ============================================================================
 
-/// Detect available VRAM in GB
-fn detect_vram_gb() -> f32 {
-    #[cfg(feature = "metal")]
-    {
-        // macOS Metal: Query recommended max working set size
-        if let Some(vram) = detect_metal_vram() {
-            eprintln!("Metal VRAM detected: {:.2} GB", vram);
-            return vram;
-        }
-    }
+/// GPU memory left free for the display, other apps and llama.cpp's compute
+/// buffers, in GB.
+const GPU_HEADROOM_GB: f32 = 0.75;
 
-    #[cfg(feature = "cuda")]
-    {
-        // NVIDIA CUDA: Query device memory
-        if let Some(vram) = detect_cuda_vram() {
-            eprintln!("CUDA VRAM detected: {:.2} GB", vram);
-            return vram;
-        }
-    }
+/// The `n_gpu_layers` value llama.cpp reads as "every layer".
+const ALL_LAYERS: u32 = 999;
 
-    /// TODO: Vulkan VRAM detection
-
-    eprintln!("VRAM detection not available, using conservative estimate");
-    4.0 // Conservative fallback
+fn bytes_to_gb(bytes: usize) -> f32 {
+    bytes as f32 / (1024.0 * 1024.0 * 1024.0)
 }
 
-#[cfg(feature = "metal")]
-fn detect_metal_vram() -> Option<f32> {
-    if let Ok(output) = std::process::Command::new("sysctl")
-        .arg("hw.memsize")
-        .output()
-    {
-        if let Ok(stdout) = String::from_utf8(output.stdout) {
-            if let Some(bytes_str) = stdout.split(':').nth(1) {
-                if let Ok(bytes) = bytes_str.trim().parse::<u64>() {
-                    let gb = bytes as f32 / (1024.0 * 1024.0 * 1024.0);
-                    // Assume GPU can use ~60% of system memory on Apple Silicon
-                    return Some(gb * 0.6);
-                }
-            }
-        }
-    }
-    None
-}
-
-#[cfg(feature = "cuda")]
-fn detect_cuda_vram() -> Option<f32> {
-    // Use nvidia-smi to query VRAM
-    if let Ok(output) = std::process::Command::new("nvidia-smi")
-        .args(&["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
-        .output()
-    {
-        if let Ok(stdout) = String::from_utf8(output.stdout) {
-            if let Ok(mb) = stdout.trim().parse::<f32>() {
-                return Some(mb / 1024.0); // Convert MB to GB
-            }
-        }
-    }
-    None
-}
-
-/// Calculate safe GPU layer count based on VRAM, model file size, and context size
-fn calculate_gpu_layers(
-    model_path: &PathBuf,
-    model_layers: u32,
-    vram_gb: f32,
-    context_size: u32,
-) -> u32 {
-    let file_size_gb = std::fs::metadata(model_path)
-        .map(|m| m.len() as f32 / 1024.0 / 1024.0 / 1024.0)
-        .unwrap_or(0.0);
-
-    if file_size_gb == 0.0 {
-        eprintln!("⚠️ Could not determine model file size, using conservative default");
-        return 0;
-    }
-
-    // Heuristic: Estimate KV cache size
-    // 7B models (approx > 2.5GB) usually have 4096 hidden dim -> ~256MB per 1k context
-    // 1B models (approx < 2.5GB) usually have 2048 hidden dim -> ~128MB per 1k context
-    let kv_per_1k_gb = if file_size_gb > 2.5 { 0.25 } else { 0.12 };
-    let total_kv_gb = (context_size as f32 / 1000.0) * kv_per_1k_gb;
-
-    // Safety buffer (500MB) for OS/Display
-    let safe_vram = vram_gb - 0.5;
-
-    // For debugging
-    eprintln!("📊 VRAM Analysis:");
-    eprintln!("   • Available: {:.2} GB", vram_gb);
-    eprintln!("   • Safe Limit: {:.2} GB", safe_vram);
-    eprintln!("   • Model Weights: {:.2} GB", file_size_gb);
-    eprintln!(
-        "   • KV Cache ({} ctx): {:.2} GB",
-        context_size, total_kv_gb
-    );
-
-    if safe_vram <= 0.0 {
-        eprintln!("⚠️ No safe VRAM available, using CPU only");
-        return 0;
-    }
-
-    // Calculate cost per layer
-    let weight_per_layer = file_size_gb / model_layers as f32;
-    let kv_per_layer = total_kv_gb / model_layers as f32;
-    let total_per_layer = weight_per_layer + kv_per_layer;
-
-    // Calculate how many layers fit
-    let safe_layers = (safe_vram / total_per_layer).floor() as u32;
-    let layers = safe_layers.min(model_layers);
-
-    eprintln!(
-        "   • Cost per layer: {:.2} MB (Weights) + {:.2} MB (KV) = {:.2} MB",
-        weight_per_layer * 1024.0,
-        kv_per_layer * 1024.0,
-        total_per_layer * 1024.0
-    );
-
-    if layers < model_layers {
+/// Free GPU memory in GB, as llama.cpp reports it for Metal, CUDA and Vulkan
+/// alike. Dedicated GPUs count first; an integrated GPU counts only when there
+/// is no dedicated one, which is also the device llama.cpp picks. `None` when
+/// this build or this machine has no GPU.
+fn detect_gpu_memory_gb() -> Option<f32> {
+    let devices = llama_cpp_2::list_llama_ggml_backend_devices();
+    for d in &devices {
         eprintln!(
-            "⚠️ Memory constrained. Offloading {}/{} layers ({:.1}%)",
-            layers,
-            model_layers,
-            (layers as f32 / model_layers as f32) * 100.0
+            "Device {} ({}, {:?}): {:.2} of {:.2} GB free",
+            d.description,
+            d.backend,
+            d.device_type,
+            bytes_to_gb(d.memory_free),
+            bytes_to_gb(d.memory_total)
         );
-    } else {
-        eprintln!("✅ Full offload possible ({} layers)", layers);
     }
-
-    layers
+    let dedicated: usize = devices
+        .iter()
+        .filter(|d| d.device_type == LlamaBackendDeviceType::Gpu)
+        .map(|d| d.memory_free)
+        .sum();
+    let free = if dedicated > 0 {
+        dedicated
+    } else {
+        devices
+            .iter()
+            .filter(|d| d.device_type == LlamaBackendDeviceType::IntegratedGpu)
+            .map(|d| d.memory_free)
+            .max()
+            .unwrap_or(0)
+    };
+    (free > 0).then(|| bytes_to_gb(free))
 }
 
-/// Get default GPU layer count with smart detection
-fn get_default_gpu_layers(model_path: &PathBuf, context_size: u32) -> u32 {
-    let vram = detect_vram_gb();
-    // TODO: Use actual model metadata instead of heuristics
-    // Heuristic: Estimate total layers based on file size
-    // 7B models (Q4) are ~4.1GB and have ~32-35 layers
-    // 1B models (Q4) are ~1.1GB and have ~20-28 layers
-    let file_size_gb = std::fs::metadata(model_path)
-        .map(|m| m.len() as f32 / 1024.0 / 1024.0 / 1024.0)
+/// How many layers to put on the GPU. Every layer when the weights and the
+/// largest cache fit in free GPU memory less `GPU_HEADROOM_GB`; otherwise as
+/// many as fit, and the rest run on the CPU. No GPU means no layers.
+fn plan_gpu_layers(
+    gpu_free_gb: Option<f32>,
+    model_gb: f32,
+    model_layers: u32,
+    context_size: u32,
+    quantized_cache: bool,
+) -> u32 {
+    let Some(gpu_free_gb) = gpu_free_gb else {
+        return 0;
+    };
+    if model_gb <= 0.0 || model_layers == 0 {
+        return 0;
+    }
+    // Cache size per 1,000 tokens at f16; larger models have wider layers.
+    // A q8_0 cache takes about half.
+    let kv_per_1k_gb = if model_gb > 2.5 { 0.25 } else { 0.12 };
+    let kv_per_1k_gb = if quantized_cache {
+        kv_per_1k_gb / 2.0
+    } else {
+        kv_per_1k_gb
+    };
+    let kv_gb = context_size as f32 / 1000.0 * kv_per_1k_gb;
+    let budget_gb = gpu_free_gb - GPU_HEADROOM_GB;
+    if budget_gb <= 0.0 {
+        return 0;
+    }
+    if model_gb + kv_gb <= budget_gb {
+        return ALL_LAYERS;
+    }
+    let per_layer_gb = (model_gb + kv_gb) / model_layers as f32;
+    ((budget_gb / per_layer_gb).floor() as u32).min(model_layers)
+}
+
+/// GPU layers for this model on this machine.
+fn gpu_layers_for(model_path: &PathBuf, context_size: u32, quantized_cache: bool) -> u32 {
+    let model_gb = std::fs::metadata(model_path)
+        .map(|m| bytes_to_gb(m.len() as usize))
         .unwrap_or(0.0);
-
-    let estimated_layers = if file_size_gb > 2.5 { 33 } else { 28 };
-
-    calculate_gpu_layers(model_path, estimated_layers, vram, context_size)
+    // Only needed when the model is split between GPU and CPU. Small models
+    // (about 1 to 2.5 GB) have about 28 layers, larger ones about 33.
+    let estimated_layers = if model_gb > 2.5 { 33 } else { 28 };
+    let gpu_free_gb = detect_gpu_memory_gb();
+    let layers = plan_gpu_layers(
+        gpu_free_gb,
+        model_gb,
+        estimated_layers,
+        context_size,
+        quantized_cache,
+    );
+    match (gpu_free_gb, layers) {
+        (None, _) => eprintln!("No GPU found; the summary model runs on the CPU"),
+        (Some(free), 0) => eprintln!(
+            "{:.2} GB free on the GPU is too little; the summary model runs on the CPU",
+            free
+        ),
+        (Some(free), ALL_LAYERS) => eprintln!(
+            "{:.2} GB free on the GPU; the whole {:.2} GB model goes on the GPU",
+            free, model_gb
+        ),
+        (Some(free), n) => eprintln!(
+            "{:.2} GB free on the GPU; {} of about {} layers go on the GPU",
+            free, n, estimated_layers
+        ),
+    }
+    layers
 }
 
 // ============================================================================
@@ -371,7 +340,12 @@ impl ModelState {
         Self::current_timestamp() - self.last_activity.load(Ordering::SeqCst)
     }
 
-    fn load_model_if_needed(&mut self, model_path: PathBuf, context_size: u32) -> Result<()> {
+    fn load_model_if_needed(
+        &mut self,
+        model_path: PathBuf,
+        context_size: u32,
+        quantized_cache: bool,
+    ) -> Result<()> {
         // The context is created per request, so a new context ceiling does
         // not need a reload.
         if self.model_path.as_ref() == Some(&model_path) && self.model.is_some() {
@@ -387,8 +361,7 @@ impl ModelState {
 
         eprintln!("📥 Loading model: {}", model_path.display());
 
-        // Detect GPU layers
-        let gpu_layers = get_default_gpu_layers(&model_path, context_size);
+        let gpu_layers = gpu_layers_for(&model_path, context_size, quantized_cache);
 
         // Configure model parameters with GPU offload
         let model_params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
@@ -691,11 +664,14 @@ fn main() -> Result<()> {
                             penalty_last_n,
                         );
                         let stop_tokens = stop_tokens.unwrap_or_else(Vec::new);
+                        let quantized_cache = kv_cache.as_deref() == Some("q8_0");
 
                         // Load model if path provided
                         if let Some(path_str) = model_path {
                             let path = PathBuf::from(path_str);
-                            if let Err(e) = state.load_model_if_needed(path, context_size) {
+                            if let Err(e) =
+                                state.load_model_if_needed(path, context_size, quantized_cache)
+                            {
                                 send_response(&Response::Response {
                                     text: String::new(),
                                     error: Some(format!("Failed to load model: {}", e)),
@@ -710,7 +686,7 @@ fn main() -> Result<()> {
                             max_tokens,
                             sampling,
                             stop_tokens,
-                            kv_cache.as_deref() == Some("q8_0"),
+                            quantized_cache,
                             max_threads,
                         ) {
                             Ok(text) => {
@@ -755,6 +731,30 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_gpu_means_no_gpu_layers() {
+        assert_eq!(plan_gpu_layers(None, 2.0, 28, 8192, true), 0);
+    }
+
+    #[test]
+    fn model_that_fits_goes_entirely_on_the_gpu() {
+        assert_eq!(plan_gpu_layers(Some(8.0), 2.7, 33, 8192, true), ALL_LAYERS);
+    }
+
+    #[test]
+    fn model_that_does_not_fit_is_split() {
+        // 4 GB free: 3.25 GB budget for 2.7 GB of weights and 2 GB of f16 cache.
+        let layers = plan_gpu_layers(Some(4.0), 2.7, 33, 8192, false);
+        assert!(layers > 0 && layers < 33, "{layers}");
+        // A q8_0 cache is smaller, so more layers fit.
+        assert!(plan_gpu_layers(Some(4.0), 2.7, 33, 8192, true) > layers);
+    }
+
+    #[test]
+    fn gpu_with_less_than_the_headroom_is_not_used() {
+        assert_eq!(plan_gpu_layers(Some(0.5), 1.3, 28, 8192, true), 0);
+    }
 
     #[test]
     fn short_prompt_gets_minimum_context() {

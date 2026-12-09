@@ -102,4 +102,10 @@ Peak memory stays near the target because the speech model and a local summary m
 
 `llama-helper` sizes each summary context to the prompt and answer, up to the tier's limit, rather than reserving the full window. It reads the prompt in 512-token batches and stores its cache at 8-bit precision (q8_0), falling back to 16-bit where the GPU backend does not support it. Long transcripts are split so that each part fits the tier's context.
 
-A live memory watchdog, GPU memory detection, and builds for older Windows CPUs are planned for later M1 work.
+`llama-helper` asks llama.cpp how much memory each GPU has free (Metal, CUDA and Vulkan alike) before it loads a model. The whole model goes on the GPU when its weights and largest cache fit with 0.75 GB to spare; otherwise only the layers that fit do, and the rest run on the CPU. Without a GPU the model runs on the CPU. An integrated GPU counts only when there is no dedicated one.
+
+[memory_watchdog.rs](../frontend/src-tauri/src/memory_watchdog.rs) checks free memory every 5 seconds. When it falls below about 8% of RAM (at least 512 MB, at most 1.5 GB), it releases the summary model if no summary is using it and sends `memory-pressure`; the UI then asks the user to close other apps, at most once every 10 minutes. It never stops a recording or a summary. It also logs when Swaraloka and its summary helper use more than 1.25 times the tier's target.
+
+Windows releases come in two builds: the standard one needs AVX2, and one for older CPUs uses no AVX at all (see [building](BUILDING.md#windows-distribution-builds)). The standard build asks people whose CPU lacks AVX2 to install the other one.
+
+Benchmarks on real machines, to confirm each tier's models, are the last M1 step.
