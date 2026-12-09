@@ -356,12 +356,13 @@ function SectionEditor({
       </Field>
       {section.format === 'list' ? (
         <Field label="Layout of each item" hint="Optional. For example a Markdown table header.">
-          <Input
+          <Textarea
             value={section.item_format ?? ''}
             maxLength={TEMPLATE_LIMITS.itemFormat}
             onChange={(e) => onChange({ item_format: e.target.value })}
+            rows={2}
             className="font-mono"
-            placeholder="| Owner | Task | Due |"
+            placeholder={'| Owner | Task | Due |\n| --- | --- | --- |'}
           />
         </Field>
       ) : null}

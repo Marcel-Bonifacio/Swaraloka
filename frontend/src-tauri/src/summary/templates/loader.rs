@@ -16,12 +16,6 @@ pub fn set_bundled_templates_dir(path: PathBuf) {
     }
 }
 
-/// Get the user's custom templates directory path
-///
-/// Returns the platform-specific application data directory for custom templates:
-/// - macOS: ~/Library/Application Support/Swaraloka/templates/
-/// - Windows: %APPDATA%\Swaraloka\templates\
-/// - Linux: ~/.local/share/Swaraloka/templates/
 /// True for ids made only of ASCII letters, digits, `_` and `-` (1 to 64 of
 /// them). Ids become file names, so anything else (a dot, a slash) is refused
 /// before it reaches the file system.
@@ -32,6 +26,12 @@ pub fn is_valid_template_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+/// Get the user's custom templates directory path
+///
+/// Returns the platform-specific application data directory for custom templates:
+/// - macOS: ~/Library/Application Support/Swaraloka/templates/
+/// - Windows: %APPDATA%\Swaraloka\templates\
+/// - Linux: ~/.local/share/Swaraloka/templates/
 fn get_custom_templates_dir() -> Option<PathBuf> {
     let mut path = dirs::data_dir()?;
     path.push("Swaraloka");
@@ -323,7 +323,8 @@ pub fn new_template_id(name: &str, taken: &[String]) -> String {
     }
     let mut id = base.clone();
     let mut n = 2;
-    while taken.contains(&id) {
+    // File names ignore case on macOS and Windows, so ids that differ only in case clash.
+    while taken.iter().any(|t| t.eq_ignore_ascii_case(&id)) {
         id = format!("{}_{}", base, n);
         n += 1;
     }
@@ -435,6 +436,11 @@ mod tests {
         assert_eq!(new_template_id("Client call", &taken), "client_call_3");
         assert_eq!(new_template_id("  1:1 / Review!  ", &[]), "1_1_review");
         assert_eq!(new_template_id("週次", &[]), "template");
+        // A hand-made "Client_Call.json" is the same file on macOS and Windows.
+        assert_eq!(
+            new_template_id("Client call", &["Client_Call".to_string()]),
+            "client_call_2"
+        );
     }
 
     #[test]
