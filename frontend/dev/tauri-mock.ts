@@ -401,11 +401,18 @@ export function installTauriMock(): void {
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
         .map((m) => ({ id: m.id, title: m.title, created_at: m.created_at })),
     api_search_transcripts: ({ query }) => {
-      const q = String(query ?? '').toLowerCase().trim();
-      if (!q) return [];
+      // Every word must appear somewhere in the meeting, as in the native search.
+      const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+      if (!words.length) return [];
       return meetings.flatMap((m) => {
-        const hit = m.transcripts.find((t) => t.text.toLowerCase().includes(q));
-        return hit ? [{ id: m.id, title: m.title, matchContext: hit.text, timestamp: hit.timestamp }] : [];
+        const texts = [m.title, ...m.transcripts.map((t) => t.text)].map((t) => t.toLowerCase());
+        if (!words.every((w) => texts.some((t) => t.includes(w)))) return [];
+        const hit = m.transcripts.find((t) => words.some((w) => t.text.toLowerCase().includes(w)));
+        return [
+          hit
+            ? { id: m.id, title: m.title, matchContext: hit.text, timestamp: hit.timestamp, source: 'transcript' }
+            : { id: m.id, title: m.title, matchContext: '', timestamp: '', source: 'title' },
+        ];
       });
     },
     api_get_meeting: ({ meetingId }) => {

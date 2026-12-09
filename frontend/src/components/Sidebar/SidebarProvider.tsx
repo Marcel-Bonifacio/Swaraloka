@@ -28,12 +28,14 @@ function readCollapsedPreference(): boolean {
   }
 }
 
-// Search result type for transcript search
+// A meeting found by the full-text search (titles, transcripts and summaries)
 interface TranscriptSearchResult {
   id: string;
   title: string;
+  /** Text around the first match; empty when only the title matched. */
   matchContext: string;
   timestamp: string;
+  source: 'title' | 'transcript' | 'summary';
 }
 
 interface SummaryPoll {

@@ -40,6 +40,7 @@ graph TD
 *   **Audio Engine:** Captures audio from the microphone and system, processes it, and prepares it for transcription.
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper or Parakeet) to transcribe the captured audio. It can be accelerated with a GPU.
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
+*   **Search:** A full-text index in the same database covers meeting titles, transcripts and summaries. Database triggers keep it current, so every write path updates it. It uses SQLite's trigram tokenizer, which matches part of a word in any language and ignores case and accents. A meeting matches when it contains every word of the search, and words shorter than three characters fall back to `LIKE`. See [search.rs](../frontend/src-tauri/src/database/repositories/search.rs).
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
 
 ## Frontend and Native Communication
