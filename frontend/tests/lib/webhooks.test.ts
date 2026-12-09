@@ -8,6 +8,7 @@ describe('webhooks', () => {
       ' https://a.example:8443/x?y=1 ',
       'http://localhost:5678/webhook',
       'http://127.0.0.1:3000/',
+      'http://127.8.9.1/',
       'http://[::1]:3000/',
     ]) {
       expect(webhookUrlProblem(ok)).toBeNull();

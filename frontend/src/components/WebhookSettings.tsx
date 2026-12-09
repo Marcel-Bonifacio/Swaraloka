@@ -99,7 +99,7 @@ function AddDialog({
             <SettingsRow
               htmlFor={switchId}
               title="Include the summary"
-              description="Off: only the meeting's title and date are sent. On: the summary text leaves this computer."
+              description="Off: only the meeting's id, title and date are sent. On: the summary text leaves this computer."
               control={<Switch id={switchId} checked={includeSummary} onCheckedChange={setIncludeSummary} />}
             />
           </div>

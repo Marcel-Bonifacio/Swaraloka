@@ -17,7 +17,9 @@ export interface NewWebhook {
 
 export const MAX_WEBHOOKS = 10;
 
-const THIS_COMPUTER = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** localhost, any 127.x.x.x address, or ::1. */
+const isThisComputer = (hostname: string) =>
+  hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname);
 
 /** Why an address can't be used, or null when it can. The app checks again before saving. */
 export function webhookUrlProblem(raw: string): string | null {
@@ -32,7 +34,7 @@ export function webhookUrlProblem(raw: string): string | null {
   if (url.username || url.password) return "The address can't contain a user name or password.";
   if (url.protocol === 'https:') return url.hostname ? null : 'The address needs a host name.';
   if (url.protocol === 'http:') {
-    return THIS_COMPUTER.has(url.hostname.toLowerCase())
+    return isThisComputer(url.hostname.toLowerCase())
       ? null
       : 'Use an https:// address. http:// is only allowed for localhost.';
   }

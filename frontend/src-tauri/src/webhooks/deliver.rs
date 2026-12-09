@@ -7,15 +7,24 @@ use serde_json::Value;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use super::core::{check_url, ping_payload, signature_header, summary_payload, MeetingInfo};
+use super::rules::{
+    check_url, is_local, ping_payload, signature_header, summary_payload, MeetingInfo,
+};
 use super::store::{self, Target};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Waits before the second and third tries of a summary delivery.
 const RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 
-fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+/// `local` is for an address on this computer: such a request must never go
+/// through a proxy, which would hand the content to another machine.
+fn client(local: bool) -> Result<reqwest::Client, String> {
+    let builder = if local {
+        reqwest::Client::builder().no_proxy()
+    } else {
+        reqwest::Client::builder()
+    };
+    builder
         .timeout(TIMEOUT)
         // A redirect could send the content to an address the user never entered.
         .redirect(reqwest::redirect::Policy::none())
@@ -27,7 +36,6 @@ fn client() -> Result<reqwest::Client, String> {
 /// Sends one delivery once. Returns the HTTP status, or why nothing came back.
 /// Error text never includes the address's query or the body.
 async fn send_once(
-    client: &reqwest::Client,
     target: &Target,
     event: &str,
     delivery_id: &str,
@@ -35,6 +43,7 @@ async fn send_once(
 ) -> Result<u16, String> {
     // Checked again here, in case the stored address was changed outside the app.
     let url = check_url(&target.url)?;
+    let client = client(is_local(&url))?;
     let timestamp = Utc::now().timestamp();
     let response = client
         .post(url)
@@ -86,16 +95,23 @@ async fn send_with_retries(
     payload: Value,
     waits: &[Duration],
 ) {
-    let Ok(client) = client() else { return };
     let delivery_id = payload["id"].as_str().unwrap_or_default().to_string();
     let body = payload.to_string();
-    let mut outcome = send_once(&client, target, event, &delivery_id, &body).await;
+    let mut outcome = send_once(target, event, &delivery_id, &body).await;
     for wait in waits {
         if delivered(&outcome) || !worth_retrying(&outcome) {
             break;
         }
         tokio::time::sleep(*wait).await;
-        outcome = send_once(&client, target, event, &delivery_id, &body).await;
+        // The user may have deleted, switched off or changed the webhook while we waited.
+        match store::target(pool, &target.id).await {
+            Ok(now)
+                if now.enabled
+                    && now.url == target.url
+                    && now.include_summary == target.include_summary => {}
+            _ => return,
+        }
+        outcome = send_once(target, event, &delivery_id, &body).await;
     }
     if !delivered(&outcome) {
         log::warn!(
@@ -160,7 +176,7 @@ pub async fn send_test(pool: &SqlitePool, id: &str) -> Result<u16, String> {
     let target = store::target(pool, id).await?;
     let delivery_id = Uuid::new_v4().to_string();
     let body = ping_payload(&delivery_id, &Utc::now().to_rfc3339()).to_string();
-    let outcome = send_once(&client()?, &target, "ping", &delivery_id, &body).await;
+    let outcome = send_once(&target, "ping", &delivery_id, &body).await;
     store::record_attempt(pool, &target.id, &status_text(&outcome)).await;
     match outcome {
         Ok(code) if (200..300).contains(&code) => Ok(code),

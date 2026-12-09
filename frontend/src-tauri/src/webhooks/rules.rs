@@ -42,6 +42,11 @@ pub fn check_url(raw: &str) -> Result<Url, String> {
     }
 }
 
+/// Whether an address points at this computer itself.
+pub fn is_local(url: &Url) -> bool {
+    url.host().is_some_and(|host| is_this_computer(&host))
+}
+
 fn is_this_computer(host: &Host<&str>) -> bool {
     match host {
         Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
@@ -144,6 +149,9 @@ mod tests {
             assert!(check_url(bad).is_err(), "{bad}");
         }
         assert!(check_url(&format!("https://example.com/{}", "a".repeat(2000))).is_err());
+        assert!(is_local(&check_url("http://localhost:5678/x").unwrap()));
+        assert!(is_local(&check_url("https://127.0.0.1/x").unwrap()));
+        assert!(!is_local(&check_url("https://example.com/x").unwrap()));
     }
 
     #[test]

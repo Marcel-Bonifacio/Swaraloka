@@ -5,7 +5,7 @@ use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use super::core::{check_url, new_secret};
+use super::rules::{check_url, new_secret};
 
 pub const MAX_WEBHOOKS: i64 = 10;
 
@@ -27,6 +27,7 @@ pub struct Target {
     pub id: String,
     pub url: String,
     pub secret: String,
+    pub enabled: bool,
     pub include_summary: bool,
 }
 
@@ -131,22 +132,24 @@ fn target_from_row(row: &sqlx::sqlite::SqliteRow) -> Target {
         id: row.get("id"),
         url: row.get("url"),
         secret: row.get("secret"),
+        enabled: row.get("enabled"),
         include_summary: row.get("include_summary"),
     }
 }
 
 /// The webhooks that are switched on.
 pub async fn enabled_targets(pool: &SqlitePool) -> Result<Vec<Target>, sqlx::Error> {
-    let rows =
-        sqlx::query("SELECT id, url, secret, include_summary FROM webhooks WHERE enabled = 1")
-            .fetch_all(pool)
-            .await?;
+    let rows = sqlx::query(
+        "SELECT id, url, secret, enabled, include_summary FROM webhooks WHERE enabled = 1",
+    )
+    .fetch_all(pool)
+    .await?;
     Ok(rows.iter().map(target_from_row).collect())
 }
 
 /// One webhook, switched on or not (for a test delivery).
 pub async fn target(pool: &SqlitePool, id: &str) -> Result<Target, String> {
-    sqlx::query("SELECT id, url, secret, include_summary FROM webhooks WHERE id = ?")
+    sqlx::query("SELECT id, url, secret, enabled, include_summary FROM webhooks WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await

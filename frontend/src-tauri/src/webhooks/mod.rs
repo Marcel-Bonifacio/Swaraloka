@@ -4,8 +4,8 @@
 //! with the webhook's secret, goes only to `https://` (or to this computer),
 //! and carries the summary text only if the user turned that on.
 
-pub mod core;
 pub mod deliver;
+pub mod rules;
 pub mod store;
 
 use serde::Serialize;

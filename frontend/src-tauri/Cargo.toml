@@ -60,7 +60,6 @@ zip = "2.2"           # ZIP extraction (Windows, macOS)
 tar = "0.4"           # TAR extraction (Linux)
 xz2 = "0.1"           # XZ decompression (Linux)
 sha2 = "0.10"
-hmac = "0.12"
 
 
 [dependencies]
@@ -136,6 +135,9 @@ bytes = { version = "1.9.0", features = ["serde"] }
 esaxx-rs = "0.1.10"
 symphonia = { version = "0.5.4", features = ["aac", "isomp4", "mp3", "flac", "ogg", "vorbis", "pcm", "wav", "opt-simd"] }
 rand = "0.8.5"
+# Webhook signatures (HMAC-SHA256)
+hmac = "0.12"
+sha2 = "0.10"
 rayon = "1.10"
 rubato = "0.15.0"
 ringbuf = "0.4.8"
