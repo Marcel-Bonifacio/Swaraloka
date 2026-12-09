@@ -124,18 +124,14 @@ impl WhisperEngine {
             let current_dir = std::env::current_dir()
                 .map_err(|e| anyhow!("Failed to get current directory: {}", e))?;
 
-            // Development: Use frontend/models or backend directories
+            // Development: Use frontend/models
             // Production: Use system directories (should be overridden by caller)
             if cfg!(debug_assertions) {
-                // Development mode - try frontend and backend directories
+                // Development mode - try frontend model directories
                 if current_dir.join("models").exists() {
                     current_dir.join("models")
                 } else if current_dir.join("../models").exists() {
                     current_dir.join("../models")
-                } else if current_dir.join("backend/whisper-server-package/models").exists() {
-                    current_dir.join("backend/whisper-server-package/models")
-                } else if current_dir.join("../backend/whisper-server-package/models").exists() {
-                    current_dir.join("../backend/whisper-server-package/models")
                 } else {
                     // Create models directory in current directory for development
                     current_dir.join("models")
@@ -146,7 +142,7 @@ impl WhisperEngine {
                 dirs::data_dir()
                     .or_else(|| dirs::home_dir())
                     .ok_or_else(|| anyhow!("Could not find system data directory"))?
-                    .join("Meetily")
+                    .join("Swaraloka")
                     .join("models")
             }
         };
@@ -1023,7 +1019,7 @@ impl WhisperEngine {
         }
 
         let client = Client::builder()
-            .user_agent(concat!("Meetily/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Swaraloka/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| anyhow!("Failed to create download client: {}", e))?;
         let response = tokio::select! {
@@ -1536,7 +1532,7 @@ mod tests {
 
         assert!(error.to_string().contains("too small"));
         assert!(request.to_ascii_lowercase().contains(&format!(
-            "user-agent: meetily/{}",
+            "user-agent: swaraloka/{}",
             env!("CARGO_PKG_VERSION")
         )));
         assert!(!engine.active_downloads.lock().await.contains_key("tiny"));

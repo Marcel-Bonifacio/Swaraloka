@@ -1,10 +1,10 @@
 [package]
-name = "meetily"
+name = "swaraloka"
 version = "0.5.0"
-description = "A Tauri App for meeting minutes"
-authors = ["Sujith S"]
+description = "Swaraloka: a lightweight, private, local-first meeting assistant (fork of Meetily)"
+authors = ["Sujith S", "Swaraloka contributors"]
 license = "MIT"
-repository = "https://github.com/Zackriya-Solutions/meeting-minutes"
+repository = "https://github.com/Marcel-Bonifacio/swaraloka"
 edition = "2021"
 rust-version = "1.77"
 
@@ -68,7 +68,6 @@ serde = { version = "1.0", features = ["derive"] }
 anyhow = "1.0"
 once_cell = "1.17.1"
 uuid = { version = "1.0", features = ["v4", "serde"] }
-posthog-rs = "0.3.7"
 
 # Cross-platform audio capture
 cpal = "0.15.3"
@@ -115,7 +114,6 @@ reqwest = { version = "0.11", features = ["blocking", "multipart", "json", "stre
 
 # crossbeam
 crossbeam = "0.8.4"
-dashmap = "6.1.0"
 
 # Directories
 dirs = "5.0.1"
@@ -148,13 +146,11 @@ ffmpeg-sidecar = { git = "https://github.com/nathanbabcock/ffmpeg-sidecar", bran
 sqlx = { version = "0.8", features = [ "runtime-tokio", "sqlite", "chrono"] }
 
 # Common Tauri configuration
-tauri = { version = "2.6.2", features = [ "macos-private-api", "protocol-asset", "tray-icon"] }
+tauri = { version = "2.6.2", features = [ "macos-private-api", "tray-icon"] }
 tauri-plugin-fs = "2.4.0"
 tauri-plugin-dialog = "2.3.0"
 tauri-plugin-store = "2.4.0"
 tauri-plugin-notification = "2.3.1"
-tauri-plugin-updater = "2.3.0"
-tauri-plugin-process = "2.3.0"
 
 # Desktop-only single instance guard
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
@@ -162,9 +158,8 @@ tauri-plugin-single-instance = "=2.3.7"
 
 # macOS-specific dependencies with Metal GPU acceleration
 [target.'cfg(target_os = "macos")'.dependencies]
-tauri = { version = "2.6.2", features = ["protocol-asset", "macos-private-api", "tray-icon"] }
+tauri = { version = "2.6.2", features = ["macos-private-api", "tray-icon"] }
 once_cell = "1.17.1"
-objc = "0.2.7"
 anyhow = "1.0"
 time = { version = "0.3", features = ["formatting"] }
 reqwest = { version = "0.11", features = ["multipart", "json"] }

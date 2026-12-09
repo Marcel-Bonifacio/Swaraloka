@@ -1,4 +1,5 @@
-use sqlx::{migrate::MigrateDatabase, Result, Sqlite, SqlitePool, Transaction};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{migrate::MigrateDatabase, ConnectOptions, Connection, Result, Sqlite, SqlitePool, Transaction};
 use std::fs;
 use std::path::Path;
 use tauri::Manager;
@@ -32,7 +33,12 @@ impl DatabaseManager {
 
         let pool = SqlitePool::connect(tauri_db_path).await?;
 
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        if let Err(e) = sqlx::migrate!("./migrations").run(&pool).await {
+            // Close before returning so a failed import can delete the files
+            // (Windows cannot delete a database file that is still open).
+            pool.close().await;
+            return Err(e.into());
+        }
 
         Ok(DatabaseManager { pool })
     }
@@ -145,16 +151,71 @@ impl DatabaseManager {
 
         // Copy legacy database to app data directory as meeting_minutes.db
         let target_legacy_path = app_data_dir.join("meeting_minutes.db");
-        log::info!(
-            "Copying legacy database from {} to {}",
-            legacy_db_path,
-            target_legacy_path.display()
-        );
+        let copied = Path::new(legacy_db_path) != target_legacy_path.as_path();
+        let had_db = app_data_dir.join("meeting_minutes.sqlite").exists();
 
-        fs::copy(legacy_db_path, &target_legacy_path).map_err(|e| sqlx::Error::Io(e))?;
+        let result: Result<Self> = async {
+            // Copying a file onto itself would truncate it, so skip the copy when the
+            // legacy database already sits at the target path.
+            if copied {
+                log::info!(
+                    "Copying legacy database from {} to {}",
+                    legacy_db_path,
+                    target_legacy_path.display()
+                );
 
-        // Now use the standard initialization which will detect and migrate the legacy db
-        Self::new_from_app_handle(app_handle).await
+                // Leftovers from an earlier attempt would make VACUUM INTO fail.
+                for name in ["meeting_minutes.db", "meeting_minutes.db-wal", "meeting_minutes.db-shm"] {
+                    let _ = fs::remove_file(app_data_dir.join(name));
+                }
+
+                // Snapshot through SQLite instead of copying files: VACUUM INTO reads the source
+                // in one transaction (including any -wal content), so a database that another
+                // app still has open is copied consistently. The source is opened read-only.
+                let mut source = SqliteConnectOptions::new()
+                    .filename(legacy_db_path)
+                    .read_only(true)
+                    .connect()
+                    .await?;
+                let target_str = target_legacy_path.to_string_lossy().to_string();
+                let snapshot = sqlx::query("VACUUM INTO ?")
+                    .bind(&target_str)
+                    .execute(&mut source)
+                    .await;
+                source.close().await?;
+                snapshot?;
+            }
+
+            // Now use the standard initialization which will detect and migrate the legacy db
+            Self::new_from_app_handle(app_handle).await
+        }
+        .await;
+
+        // If the import failed (for example a database from a newer Meetily with
+        // migrations this build lacks), remove the copies so a fresh start still works.
+        if result.is_err() && copied && !had_db {
+            for name in [
+                "meeting_minutes.sqlite",
+                "meeting_minutes.sqlite-wal",
+                "meeting_minutes.sqlite-shm",
+                "meeting_minutes.db",
+                "meeting_minutes.db-wal",
+                "meeting_minutes.db-shm",
+            ] {
+                let path = app_data_dir.join(name);
+                if let Err(e) = fs::remove_file(&path) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        log::error!(
+                            "Failed to remove {} after a failed import: {}",
+                            path.display(),
+                            e
+                        );
+                    }
+                }
+            }
+        }
+
+        result
     }
 
     pub fn pool(&self) -> &SqlitePool {

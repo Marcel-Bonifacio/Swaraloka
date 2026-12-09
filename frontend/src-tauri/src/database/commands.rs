@@ -96,11 +96,14 @@ pub async fn check_default_legacy_database(app: AppHandle) -> Result<Option<Stri
     if legacy_db.exists() && legacy_db.is_file() {
         let path_str = legacy_db.to_string_lossy().to_string();
         info!("Found default legacy database: {}", path_str);
-        Ok(Some(path_str))
-    } else {
-        info!("No default legacy database found");
-        Ok(None)
+        return Ok(Some(path_str));
     }
+
+    // An installed Meetily's library (com.meetily.ai) is deliberately not detected here:
+    // it holds the user's API keys and meetings, so importing it must be an explicit choice.
+
+    info!("No default legacy database found");
+    Ok(None)
 }
 
 /// Check if the Homebrew database exists and return its size

@@ -1,0 +1,86 @@
+name: Swaraloka checks
+
+# Compile and type-check on every pull request and on pushes to main.
+# No signing, no secrets, no release uploads.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PNPM_VERSION: 9.15.9
+
+jobs:
+  web:
+    name: Web UI build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Build (Next.js type-check and static export)
+        working-directory: frontend
+        run: pnpm build
+
+  rust:
+    name: Rust check (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            os: macos-latest
+            triple: aarch64-apple-darwin
+            exe: ''
+          - name: Windows x64
+            os: windows-latest
+            triple: x86_64-pc-windows-msvc
+            exe: '.exe'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: check-${{ matrix.triple }}
+      - name: Placeholder UI bundle
+        # tauri::generate_context! needs frontendDist (../out) to exist at compile time.
+        shell: bash
+        run: mkdir -p frontend/out && echo '<!doctype html><title>check</title>' > frontend/out/index.html
+      - name: Build llama-helper sidecar (CPU)
+        shell: bash
+        env:
+          # Same as upstream's release build: llama.cpp's optional HTTPS client is not needed.
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: |
+          cargo build -p llama-helper
+          mkdir -p frontend/src-tauri/binaries
+          cp "target/debug/llama-helper${{ matrix.exe }}" "frontend/src-tauri/binaries/llama-helper-${{ matrix.triple }}${{ matrix.exe }}"
+      - name: cargo check (app, all targets)
+        shell: bash
+        run: |
+          PKG=$(grep -m1 '^name' frontend/src-tauri/Cargo.toml | cut -d'"' -f2)
+          cargo check -p "$PKG" --all-targets

@@ -1,20 +1,21 @@
-# Agent Guide for Meetily
+# Agent Guide for Swaraloka
 
 These instructions apply to AI coding agents working in this repository.
 
 ## Project Overview
 
-- Meetily is a desktop application for recording meetings, transcribing audio, and generating summaries.
+- Swaraloka is a lightweight, private, local-first desktop application for recording meetings, transcribing audio, and generating summaries. It is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily); see [NOTICE.md](NOTICE.md).
 - The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
 - Local transcription uses Whisper or Parakeet. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
-- `backend/` is an unsupported legacy archive, not a runtime dependency or a place to add new application behavior. Its FastAPI/CORS behavior is not a supported production API.
+- There is no separate server process; do not add one.
+- Swaraloka has no telemetry, no analytics, no vendor account and no auto-updater. Do not add code that contacts a server the user did not configure or start (model downloads the user starts and AI providers the user configures are the only network use).
 
 See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and [model management](docs/architecture.md#transcription-and-model-management).
 
 ## Development Commands
 
-Use pnpm 9.15.9. Run these commands from `frontend/`:
+Use pnpm 9.15.9 (for example `npx -y pnpm@9.15.9 <command>`; newer pnpm versions reject the lockfile overrides). Run these commands from `frontend/`:
 
 Before running desktop dev/build commands, complete the [first-run sidecar setup](docs/BUILDING.md#first-run-sidecar-setup). Installing frontend dependencies alone does not stage `llama-helper`.
 
