@@ -41,6 +41,7 @@ graph TD
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper or Parakeet) to transcribe the captured audio. It can be accelerated with a GPU.
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
+*   **Action items:** [action_items/](../frontend/src-tauri/src/action_items/) reads tasks from the action section of each summary ("Action items", "Next steps", "Follow-ups", "Tasks"): table rows and list items, with owner and due date when given. No model runs for this. Items are read again only when a summary changes; ticked or edited items are kept, and removed ones stay removed. Items can also be added by hand. The Action items page lists them across meetings.
 
 ## Frontend and Native Communication
 

@@ -166,6 +166,14 @@ export function installTauriMock(): void {
     makeMeeting('mock-5', 'Quarterly review', 20 * DAY, 12, true),
     makeMeeting('mock-6', 'Empty recording', 45 * DAY, 0, false),
   ];
+
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  const actionItems: Args[] = [
+    { id: 'action-1', meeting_id: 'mock-1', meeting_title: 'Weekly product sync', meeting_date: hoursAgo(1), text: 'Draft the release notes', owner: 'Ana', due: 'Friday', done: false, source: 'summary' },
+    { id: 'action-2', meeting_id: 'mock-1', meeting_title: 'Weekly product sync', meeting_date: hoursAgo(1), text: 'Measure transcription speed on older laptops', owner: 'Ben', due: 'Next sync', done: false, source: 'summary' },
+    { id: 'action-3', meeting_id: 'mock-1', meeting_title: 'Weekly product sync', meeting_date: hoursAgo(1), text: 'Share the recording with the team', owner: null, due: null, done: true, source: 'summary' },
+    { id: 'action-4', meeting_id: 'mock-2', meeting_title: 'Design review: onboarding flow', meeting_date: hoursAgo(3), text: 'Move the design review to Tuesday', owner: null, due: 'Tuesday', done: false, source: 'summary' },
+  ];
   let meetingCounter = meetings.length;
   const findMeeting = (id: string) => meetings.find((m) => m.id === id);
 
@@ -442,6 +450,45 @@ export function installTauriMock(): void {
       return { status: 'success', message: 'Transcript saved', meeting_id: id };
     },
     open_meeting_folder: () => null,
+    // Action items
+    api_list_action_items: ({ status, meetingId }) =>
+      actionItems
+        .filter((i) => (status === 'all' ? true : i.done === (status === 'done')))
+        .filter((i) => !meetingId || i.meeting_id === meetingId)
+        .map((i) => ({ ...i })),
+    api_count_open_action_items: () => actionItems.filter((i) => !i.done).length,
+    api_add_action_item: ({ meetingId, text, owner, due }) => {
+      const item = {
+        id: `action-${Date.now()}`,
+        meeting_id: (meetingId as string | null) ?? null,
+        meeting_title: null,
+        meeting_date: null,
+        text: String(text),
+        owner: (owner as string | null) ?? null,
+        due: (due as string | null) ?? null,
+        done: false,
+        source: 'manual',
+      };
+      actionItems.unshift(item);
+      return { ...item };
+    },
+    api_set_action_item_done: ({ id, done }) => {
+      const item = actionItems.find((i) => i.id === id);
+      if (!item) throw 'That action item no longer exists';
+      item.done = Boolean(done);
+      return { ...item };
+    },
+    api_edit_action_item: ({ id, text, owner, due }) => {
+      const item = actionItems.find((i) => i.id === id);
+      if (!item) throw 'That action item no longer exists';
+      Object.assign(item, { text, owner: owner ?? null, due: due ?? null });
+      return { ...item };
+    },
+    api_delete_action_item: ({ id }) => {
+      const index = actionItems.findIndex((i) => i.id === id);
+      if (index >= 0) actionItems.splice(index, 1);
+      return null;
+    },
     open_external_url: () => null,
     open_recordings_folder: () => null,
     open_database_folder: () => null,

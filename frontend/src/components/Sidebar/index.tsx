@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { clsx } from 'clsx';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { Mic, PanelLeftClose, PanelLeftOpen, Search, Settings, Upload, X } from 'lucide-react';
+import { ListChecks, Mic, PanelLeftClose, PanelLeftOpen, Search, Settings, Upload, X } from 'lucide-react';
 import { useRouter, usePathname } from '@/lib/navigation';
 import { useSidebar, type CurrentMeeting } from './SidebarProvider';
 import { groupMeetings, meetingTimeLabel, formatElapsed } from './groupMeetings';
@@ -410,6 +410,7 @@ export default function Sidebar() {
 
   const collapsed = isCollapsed;
   const isSettings = pathname === '/settings';
+  const isActions = pathname === '/actions';
   const collapseLabel = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
 
   return (
@@ -523,8 +524,15 @@ export default function Sidebar() {
         <div className="flex-1" />
       )}
 
-      {/* Footer: Import audio and Settings */}
+      {/* Footer: Action items, Import audio and Settings */}
       <div className={clsx('flex shrink-0 flex-col gap-0.5 pb-3 pt-2', collapsed ? 'items-center px-3' : 'px-3')}>
+        <SidebarButton
+          icon={<ListChecks aria-hidden="true" />}
+          label="Action items"
+          collapsed={collapsed}
+          active={isActions}
+          onClick={() => router.push('/actions')}
+        />
         {betaFeatures.importAndRetranscribe && (
           <SidebarButton
             icon={<Upload aria-hidden="true" />}
