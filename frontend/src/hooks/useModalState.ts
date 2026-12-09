@@ -1,13 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
-import { TranscriptModelProps } from '@/components/TranscriptSettings';
+import type { TranscriptModelProps } from '@/components/TranscriptSettings';
 import type { TranscriptionErrorPayload } from '@/services/transcriptService';
 
 export type ModalType =
   | 'modelSettings'
   | 'deviceSettings'
-  | 'languageSettings'
   | 'modelSelector'
   | 'errorAlert'
   | 'chunkDropWarning';
@@ -15,7 +14,6 @@ export type ModalType =
 interface ModalState {
   modelSettings: boolean;
   deviceSettings: boolean;
-  languageSettings: boolean;
   modelSelector: boolean;
   errorAlert: boolean;
   chunkDropWarning: boolean;
@@ -49,7 +47,6 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
   const [modals, setModals] = useState<ModalState>({
     modelSettings: false,
     deviceSettings: false,
-    languageSettings: false,
     modelSelector: false,
     errorAlert: false,
     chunkDropWarning: false,
@@ -87,7 +84,6 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     setModals({
       modelSettings: false,
       deviceSettings: false,
-      languageSettings: false,
       modelSelector: false,
       errorAlert: false,
       chunkDropWarning: false,
@@ -142,10 +138,7 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
             showModal('modelSelector', userMessage);
           } else {
             // Show toast instead of modal for non-actionable errors (consistent with sidebar)
-            toast.error('', {
-              description: userMessage,
-              duration: 5000,
-            });
+            toast.error(userMessage, { duration: 5000 });
           }
         });
         console.log('Transcription error listener setup complete');
@@ -176,7 +169,7 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
 
         // Auto-close modal if the downloaded model matches the selected one
         if (transcriptModelConfig?.provider === 'localWhisper' && transcriptModelConfig?.model === modelName) {
-          toast.success('Model ready! Closing window...', { duration: 1500 });
+          // WhisperModelManager (inside this dialog) already shows "<name> downloaded.".
           setTimeout(() => hideModal('modelSelector'), 1500);
         }
       });

@@ -1,10 +1,9 @@
-'use client';
-
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode, useRef } from 'react';
-import { TranscriptModelProps } from '@/components/TranscriptSettings';
-import { SelectedDevices } from '@/components/DeviceSelection';
+import type { TranscriptModelProps } from '@/components/TranscriptSettings';
+import type { SelectedDevices } from '@/components/DeviceSelection';
 import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
 
@@ -185,7 +184,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         setModels(modelList);
         setError('');
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load Ollama models');
+        setError(err instanceof Error ? err.message : "Couldn't load Ollama models.");
         console.error('Error loading models:', err);
       }
     };
@@ -198,7 +197,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       try {
         const config = await configService.getTranscriptConfig();
         if (config) {
-          console.log('[ConfigContext] Loaded saved transcript config:', config);
+          console.log('[ConfigContext] Loaded saved transcript config:', { provider: config.provider, model: config.model });
           setTranscriptModelConfig({
             provider: config.provider || 'parakeet',
             model: config.model || 'parakeet-tdt-0.6b-v3-int8',
@@ -324,9 +323,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   // Listen for model config updates from other components
   useEffect(() => {
     const setupListener = async () => {
-      const { listen } = await import('@tauri-apps/api/event');
       const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
-        console.log('[ConfigContext] Received model-config-updated event:', event.payload);
+        console.log('[ConfigContext] Received model-config-updated event:', { provider: event.payload?.provider, model: event.payload?.model });
         setModelConfig(event.payload);
 
         // Update provider-specific key when config changes
@@ -359,7 +357,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         }
       } catch (error) {
         console.error('Failed to load device preferences:', error);
-        toast.error('Could not load saved recording devices', { description: String(error) });
+        toast.error("Couldn't load the saved recording devices.", { description: String(error) });
       }
     };
     loadDevicePreferences();

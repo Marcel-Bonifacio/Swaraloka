@@ -1,112 +1,146 @@
-'use client';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { clsx } from 'clsx';
+import { Spinner } from '@/components/ui/spinner';
 
-import { useRef, useEffect } from 'react';
-
-interface EditableTitleProps {
+export interface EditableTitleProps {
   title: string;
-  isEditing: boolean;
-  onStartEditing: () => void;
-  onFinishEditing: () => void;
-  onChange: (value: string) => void;
-  onDelete?: () => void;
+  /**
+   * Called with the trimmed new title when the user confirms (Enter or leaving the field).
+   * Return false to keep the field open, for example when saving failed.
+   */
+  onSave: (title: string) => Promise<boolean | void> | boolean | void;
+  /** Accessible name of the input, and the tooltip of the title. */
+  label?: string;
+  className?: string;
+  disabled?: boolean;
 }
 
-export const EditableTitle: React.FC<EditableTitleProps> = ({
+/**
+ * The meeting title in display size, editable in place: click to edit, Enter saves, Escape
+ * cancels. An empty title shows "Untitled".
+ */
+export function EditableTitle({
   title,
-  isEditing,
-  onStartEditing,
-  onFinishEditing,
-  onChange,
-  onDelete,
-}) => {
-  const titleInputRef = useRef<HTMLTextAreaElement>(null);
+  onSave,
+  label = 'Rename meeting',
+  className,
+  disabled = false,
+}: EditableTitleProps) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(title);
+  const [saving, setSaving] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const finishedRef = useRef(false);
+  const savingRef = useRef(false);
+  const hintId = useId();
+  const shown = title.trim() || 'Untitled';
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      onFinishEditing();
+  useEffect(() => {
+    if (!editing) setValue(title);
+  }, [title, editing]);
+
+  useEffect(() => {
+    if (editing) {
+      finishedRef.current = false;
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [editing]);
+
+  const close = () => {
+    finishedRef.current = true;
+    setEditing(false);
+    requestAnimationFrame(() => buttonRef.current?.focus());
+  };
+
+  const commit = async () => {
+    if (finishedRef.current || savingRef.current) return;
+    const next = value.trim();
+    if (next === title.trim()) {
+      close();
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const result = await onSave(next);
+      if (result === false) {
+        inputRef.current?.focus();
+        return;
+      }
+      close();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
-  // Auto-resize textarea height based on content
-  useEffect(() => {
-    if (titleInputRef.current && isEditing) {
-      titleInputRef.current.style.height = 'auto';
-      titleInputRef.current.style.height = `${titleInputRef.current.scrollHeight}px`;
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commit();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setValue(title);
+      close();
     }
-  }, [title, isEditing]);
+  };
 
-  return isEditing ? (
-    <div className="flex-1">
-      <textarea
-        ref={titleInputRef}
-        value={title}
-        onChange={(e) => onChange(e.target.value)}
-        onBlur={onFinishEditing}
-        onKeyDown={(e) => {
-          // Allow Enter for new line only with Shift key
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            onFinishEditing();
-          }
-        }}
-        className="text-2xl font-bold bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded px-3 py-1 w-full resize-none overflow-hidden"
-        style={{ minWidth: '300px', minHeight: '40px' }}
-        autoFocus
-        rows={1}
-      />
-    </div>
-  ) : (
-    <div className="group flex items-center space-x-2 flex-1">
-      <h1
-        className="text-2xl font-bold cursor-pointer hover:bg-gray-50 rounded px-1 flex-1 whitespace-pre-wrap"
-        onClick={onStartEditing}
-      >
-        {title}
-      </h1>
-      <div className="flex space-x-1">
-        <button 
-          onClick={onStartEditing}
-          className="opacity-0 group-hover:opacity-100 transition-opacity duration-200 p-1 hover:bg-gray-100 rounded"
-          title="Edit section title"
-        >
-          <svg 
-            xmlns="http://www.w3.org/2000/svg" 
-            width="16" 
-            height="16" 
-            viewBox="0 0 24 24" 
-            fill="none" 
-            stroke="currentColor" 
-            strokeWidth="2" 
-            strokeLinecap="round" 
-            strokeLinejoin="round"
-          >
-            <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-          </svg>
-        </button>
-        {onDelete && (
-          <button 
-            onClick={onDelete}
-            className="opacity-0 group-hover:opacity-100 transition-opacity duration-200 p-1 hover:bg-gray-100 rounded text-red-600"
-            title="Delete section"
-          >
-            <svg 
-              xmlns="http://www.w3.org/2000/svg" 
-              width="16" 
-              height="16" 
-              viewBox="0 0 24 24" 
-              fill="none" 
-              stroke="currentColor" 
-              strokeWidth="2" 
-              strokeLinecap="round" 
-              strokeLinejoin="round"
-            >
-              <path d="M3 6h18" />
-              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-            </svg>
-          </button>
-        )}
+  if (editing) {
+    return (
+      <div className={clsx('flex min-w-0 flex-1 items-center gap-2', className)}>
+        <input
+          ref={inputRef}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={() => void commit()}
+          readOnly={saving}
+          aria-busy={saving}
+          aria-label={label}
+          placeholder="Untitled"
+          maxLength={300}
+          className={clsx(
+            '-mx-1.5 h-[42px] min-w-0 flex-1 rounded-control border-0 border-b border-border bg-transparent px-1.5',
+            'text-display text-ink outline-none placeholder:text-muted focus:border-ink focus-visible:outline-none',
+          )}
+        />
+        {saving && <Spinner size={16} label="Saving title" />}
       </div>
-    </div>
+    );
+  }
+
+  if (disabled) {
+    return (
+      <h1 className={clsx('min-w-0 flex-1 truncate text-display text-ink', className)} title={shown}>
+        {shown}
+      </h1>
+    );
+  }
+
+  return (
+    <h1 className={clsx('flex min-w-0 flex-1', className)}>
+      <button
+        ref={buttonRef}
+        type="button"
+        title={label}
+        aria-describedby={hintId}
+        onClick={() => setEditing(true)}
+        className={clsx(
+          '-mx-1.5 min-w-0 max-w-full truncate rounded-control px-1.5 text-left text-display',
+          'transition-colors duration-150 ease-out hover:bg-fill',
+          title.trim() ? 'text-ink' : 'text-muted',
+        )}
+      >
+        {shown}
+      </button>
+      <span id={hintId} className="sr-only">
+        {label}
+      </span>
+    </h1>
   );
-};
+}
+
+export default EditableTitle;

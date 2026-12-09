@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+  <title id="title">Swaraloka</title>
+  <desc id="desc">Swaraloka: meeting notes that stay on your computer. Record a call, read the transcript as it happens, and get a summary when it ends. macOS and Windows 11, MIT licence, pre-alpha.</desc>
+  <rect width="1200" height="400" rx="28" fill="#F5F5F7"/>
+  <defs><mask id="hero-cut" maskUnits="userSpaceOnUse" x="752" y="210" width="496" height="496"><rect x="752" y="210" width="496" height="496" fill="#fff"/><path d="M772.1 450C774 496 828 550 880 545C940 540 960 500 1000 458C1040 416 1060 376 1120 371C1172 366 1226 420 1227.9 466" fill="none" stroke="#000" stroke-width="52" stroke-linecap="round"/></mask></defs><g transform="translate(556 52) scale(0.177419) translate(-752 -210)"><g mask="url(#hero-cut)" stroke="#1D1D1F" stroke-width="23" stroke-linecap="round" fill="none"><path d="M818 446V459M864 416V478M909 374V496M955 334V585M1000 292V624M1045 331V582M1091 420V542M1136 438V500M1182 458V470"/></g><g fill="none" stroke="#1D1D1F" stroke-width="24" stroke-linecap="round"><path d="M1212.9 376.3A228 228 0 0 0 772.1 450"/><path d="M1227.9 466A228 228 0 0 1 787.1 539.7"/><path d="M772.1 450C774 496 828 550 880 545C940 540 960 500 1000 458C1040 416 1060 376 1120 371C1172 366 1226 420 1227.9 466"/></g></g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" text-anchor="middle">
+    <text x="600" y="228" font-size="80" font-weight="700" letter-spacing="-2" fill="#1D1D1F">Swaraloka</text>
+    <text x="600" y="282" font-size="30" font-weight="600" letter-spacing="-0.3" fill="#1D1D1F">Meeting notes that stay on your computer.</text>
+    <text x="600" y="322" font-size="22" fill="#6E6E73">Record a call, read the transcript as it happens, get a summary when it ends.</text>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#6E6E73" text-anchor="middle" letter-spacing="0.5">
+    <text x="600" y="368"><tspan fill="#FF3B30">●</tspan>  macOS  ·  Windows 11  ·  MIT licence  ·  pre-alpha</text>
+  </g>
+</svg>

@@ -1,13 +1,13 @@
 # System Architecture
 
-Swaraloka is a self-contained desktop application built with [Tauri](https://tauri.app/). It combines a Rust-based backend with a Next.js frontend into a single, efficient, and cross-platform application.
+Swaraloka is a self-contained desktop application built with [Tauri](https://tauri.app/). It combines a Rust-based backend with a React frontend, built by Vite as a static single-page app, into a single, efficient, and cross-platform application.
 
 ## High-Level Architecture Diagram
 
 ```mermaid
 graph TD
     subgraph User Interface
-        A[Next.js Frontend]
+        A["React Frontend (Vite)"]
     end
 
     subgraph "Core Logic (Rust)"
@@ -27,10 +27,12 @@ graph TD
 
 ## Component Details
 
-### Frontend (Next.js)
+### Frontend (React, built with Vite)
 
 *   Provides the user interface for managing meetings, displaying transcriptions, and configuring the application.
 *   Communicates with the Rust core through Tauri's command system.
+*   Vite builds a static single-page app into `frontend/out`, which Tauri loads as `frontendDist`. [App.tsx](../frontend/src/App.tsx) holds the provider tree and the routes (`/`, `/meeting-details`, `/settings`; any other path shows Home); [navigation.ts](../frontend/src/lib/navigation.ts) is a small history-based router. History routing (not hash routing) is required because the tray navigates with `window.location.assign('/settings')`.
+*   Settings, onboarding, audio import, model settings and the summary editor and renderer are lazy-loaded chunks. Summaries are shown and edited as markdown.
 
 ### Backend (Rust Core)
 

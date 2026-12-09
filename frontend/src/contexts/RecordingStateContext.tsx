@@ -1,5 +1,3 @@
-'use client';
-
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { recordingService } from '@/services/recordingService';
 import { toast } from 'sonner';
@@ -159,7 +157,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           console.log('[RecordingStateContext] Recording starting event');
           setState(prev => prev.status === RecordingStatus.RECORDING
             ? prev
-            : { ...prev, status: RecordingStatus.STARTING, statusMessage: 'Starting recording...' });
+            : { ...prev, status: RecordingStatus.STARTING, statusMessage: 'Starting recording…' });
         });
         unsubscribers.push(unlistenStarting);
 
@@ -167,14 +165,14 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           if (payload.stage !== 'stopping_audio') return;
           setState(prev => (prev.status === RecordingStatus.RECORDING ||
             (prev.status === RecordingStatus.IDLE && prev.isRecording))
-            ? { ...prev, status: RecordingStatus.STOPPING, statusMessage: 'Stopping recording...' }
+            ? { ...prev, status: RecordingStatus.STOPPING, statusMessage: 'Stopping recording…' }
             : prev);
         });
         unsubscribers.push(unlistenShutdown);
 
         // Recording stopped
         const unlistenStopped = await recordingService.onRecordingStopped((payload) => {
-          console.log('[RecordingStateContext] Recording stopped event:', payload);
+          console.log('[RecordingStateContext] Recording stopped event');
           setState(prev => {
             // Set status to STOPPING if not already in stop flow
             // This ensures smooth UI transition for tray/keyboard stops
@@ -189,7 +187,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
             return {
               ...prev,
               status: newStatus,
-              statusMessage: newStatus === RecordingStatus.STOPPING ? 'Stopping recording...' : prev.statusMessage,
+              statusMessage: newStatus === RecordingStatus.STOPPING ? 'Stopping recording…' : prev.statusMessage,
               isRecording: false,
               isPaused: false,
               isActive: false,
@@ -302,10 +300,10 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // during a hot-swap race fails with "Recording manager not
           // available" — expected, not an error worth a toast.
           if (isRecordingRef.current) {
-            toast.error(
-              `Microphone fallback failed for ${label}: ${error}`,
-              { duration: 8000 }
-            );
+            toast.error(`Couldn't switch to ${label}.`, {
+              description: String(error),
+              duration: 8000,
+            });
           }
         });
         if (cancelled) { fnFailed(); return; }
@@ -316,7 +314,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // Fires at recording start, before isRecording flips true, so this
           // is intentionally NOT gated by isRecordingRef.
           toast.error(
-            'No microphone available — recording system audio only.',
+            'No microphone found. Recording system audio only.',
             { duration: 8000 }
           );
         });
@@ -330,7 +328,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // mic-swap-failed so a stale event after Stop doesn't alarm the user.
           if (isRecordingRef.current) {
             toast.error(
-              `Microphone '${label}' could not be recovered — recording continues without a microphone. Stop and restart to fix.`,
+              `Couldn't reconnect ${label}. Recording continues without a microphone. Stop and start again to fix this.`,
               { duration: 10000 }
             );
           }

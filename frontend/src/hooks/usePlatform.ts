@@ -1,16 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 export type Platform = 'macos' | 'windows' | 'linux' | 'unknown';
 
-// Extend Window type to include Tauri internals
-declare global {
-  interface Window {
-    __TAURI_INTERNALS__?: unknown;
-  }
-}
-
 /**
- * Detect platform from user agent (fallback method)
+ * Detect the platform from the user agent.
+ *
+ * The old hook first tried `@tauri-apps/plugin-os`, but that plugin is not registered in the
+ * Rust app, so the call always failed and this user-agent check is what actually ran.
  */
 function detectPlatformFromUserAgent(): Platform {
   if (typeof navigator === 'undefined') return 'unknown';
@@ -27,52 +23,11 @@ function detectPlatformFromUserAgent(): Platform {
 }
 
 /**
- * Hook to detect the current platform
- * Uses Tauri's OS plugin if available, falls back to user agent detection
+ * Hook to detect the current platform.
  * @returns The current platform
  */
 export function usePlatform(): Platform {
-  const [currentPlatform, setCurrentPlatform] = useState<Platform>(() => detectPlatformFromUserAgent());
-
-  useEffect(() => {
-    async function detectPlatform() {
-      // Check if Tauri is available
-      if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) {
-        // Not in Tauri environment, use user agent
-        setCurrentPlatform(detectPlatformFromUserAgent());
-        return;
-      }
-
-      try {
-        // Dynamically import to avoid SSR issues
-        const { platform } = await import('@tauri-apps/plugin-os');
-        const platformName = await platform();
-
-        // Map Tauri's platform names to our simplified types
-        switch (platformName) {
-          case 'macos':
-          case 'ios':
-            setCurrentPlatform('macos');
-            break;
-          case 'windows':
-            setCurrentPlatform('windows');
-            break;
-          case 'linux':
-          case 'android':
-            setCurrentPlatform('linux');
-            break;
-          default:
-            setCurrentPlatform('unknown');
-        }
-      } catch (error) {
-        console.warn('[usePlatform] Tauri platform detection failed, using user agent:', error);
-        setCurrentPlatform(detectPlatformFromUserAgent());
-      }
-    }
-
-    detectPlatform();
-  }, []);
-
+  const [currentPlatform] = useState<Platform>(() => detectPlatformFromUserAgent());
   return currentPlatform;
 }
 

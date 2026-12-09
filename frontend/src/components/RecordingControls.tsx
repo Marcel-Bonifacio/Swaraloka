@@ -1,26 +1,24 @@
-'use client';
-
 import type { StopOutcome } from '@/services/recordingService';
 
 import { invoke } from '@tauri-apps/api/core';
 import { appDataDir } from '@tauri-apps/api/path';
-import { useCallback, useEffect, useState, useRef } from 'react';
-import { Play, Pause, Square, Mic, AlertCircle, X } from 'lucide-react';
-import { ProcessRequest, SummaryResponse } from '@/types/summary';
 import { listen } from '@tauri-apps/api/event';
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { useCallback, useEffect, useState } from 'react';
+import { Play, Pause } from 'lucide-react';
+import { toast } from 'sonner';
+import { SummaryResponse } from '@/types/summary';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import type { TranscriptionErrorPayload } from '@/services/transcriptService';
 
 interface RecordingControlsProps {
   isRecording: boolean;
-  barHeights: string[];
+  /** @deprecated No longer drawn; kept so existing callers and tests compile. */
+  barHeights?: string[];
   onRecordingStop: (callApi?: boolean) => void;
   onRecordingStart: () => void;
   onTranscriptReceived: (summary: SummaryResponse) => void;
   onTranscriptionError?: (message: string) => void;
-  onStopInitiated?: () => void; // Called immediately when stop button is clicked
+  onStopInitiated?: () => void; // Called once the native stop succeeded and post-processing starts
   isRecordingDisabled: boolean;
   isParentProcessing: boolean;
   selectedDevices?: {
@@ -30,158 +28,136 @@ interface RecordingControlsProps {
   meetingName?: string;
 }
 
+interface DeviceError {
+  title: string;
+  message: string;
+}
+
+/** "System Settings" on macOS, "Settings" elsewhere. */
+function settingsAppName(): string {
+  return typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('mac')
+    ? 'System Settings'
+    : 'Settings';
+}
+
+/** Turns a start error into a title and guidance. Order and substring checks match the native error texts. */
+function describeStartError(errorMsg: string): DeviceError {
+  const settings = settingsAppName();
+  if (errorMsg.startsWith('Your saved ') && errorMsg.includes('Choose a device in Recording Settings.')) {
+    return { title: 'Choose an audio device', message: errorMsg };
+  }
+  if (errorMsg.includes('microphone') || errorMsg.includes('mic') || errorMsg.includes('input')) {
+    return {
+      title: "Couldn't use the microphone",
+      message: `Check that it's connected, that Swaraloka has microphone access in ${settings}, and that no other app is using it.`,
+    };
+  }
+  if (errorMsg.includes('system audio') || errorMsg.includes('speaker') || errorMsg.includes('output')) {
+    return {
+      title: "Couldn't capture system audio",
+      message:
+        settings === 'System Settings'
+          ? 'Allow Screen & System Audio Recording for Swaraloka in System Settings, then try again.'
+          : 'Check your output device in Settings, then try again.',
+    };
+  }
+  if (errorMsg.includes('permission')) {
+    return {
+      title: "Couldn't start recording",
+      message: `Allow microphone access${settings === 'System Settings' ? ' and Screen & System Audio Recording' : ''} in ${settings}, then restart Swaraloka.`,
+    };
+  }
+  return {
+    title: "Couldn't start recording",
+    message: 'Check your audio devices and try again.',
+  };
+}
+
+function isNoRecordingError(error: unknown): boolean {
+  if (error instanceof Error) return error.message.includes('No recording in progress');
+  if (typeof error === 'string') return error.includes('No recording in progress');
+  if (error && typeof error === 'object' && 'toString' in error) {
+    return String(error).includes('No recording in progress');
+  }
+  return false;
+}
+
+// Round controls keep the global focus ring (2px --brand, 2px offset) from globals.css.
+const ROUND = 'inline-flex shrink-0 items-center justify-center rounded-full transition-[background-color,opacity,transform] duration-150 ease-out active:scale-[0.97] motion-reduce:transform-none disabled:pointer-events-none disabled:opacity-40';
+
+/**
+ * Record button (idle) or Pause/Resume and Stop (recording), in the style of Voice Memos:
+ *   - Record: 72px, a 3px --ink ring with a 4px gap around a --rec circle.
+ *   - Pause/Resume: 48px round --bg button with an icon.
+ *   - Stop: 64px --brand circle with a rounded square in --on-brand.
+ *
+ * Native <button> order is part of the test contract: while recording, index 0 is pause/resume and
+ * index 1 is stop; while idle, index 0 is start. Any other button (the error close button) comes after.
+ */
 export const RecordingControls: React.FC<RecordingControlsProps> = ({
   isRecording,
-  barHeights,
   onRecordingStop,
   onRecordingStart,
-  onTranscriptReceived,
   onTranscriptionError,
   onStopInitiated,
   isRecordingDisabled,
   isParentProcessing,
-  selectedDevices,
-  meetingName,
 }) => {
-  // Use global recording state context for pause state (syncs with tray operations)
+  // Pause and stop state come from the backend-synced context (also updated by tray actions).
   const recordingState = useRecordingState();
   const isPaused = recordingState.isPaused;
   const isGloballyStopping = recordingState.isStopping;
   const isStartingRecording = recordingState.isStartingRecording;
 
-  const [showPlayback, setShowPlayback] = useState(false);
-  const [recordingPath, setRecordingPath] = useState<string | null>(null);
-  const [transcript, setTranscript] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [isPausing, setIsPausing] = useState(false);
   const [isResuming, setIsResuming] = useState(false);
-  const MIN_RECORDING_DURATION = 2000; // 2 seconds minimum recording time
-  const [transcriptionErrors, setTranscriptionErrors] = useState(0);
-  const [isValidatingModel, setIsValidatingModel] = useState(false);
-  const [speechDetected, setSpeechDetected] = useState(false);
-  const [deviceError, setDeviceError] = useState<{ title: string, message: string } | null>(null);
+  const [deviceError, setDeviceError] = useState<DeviceError | null>(null);
 
-  const currentTime = 0;
-  const duration = 0;
-  const isPlaying = false;
-  const progress = 0;
-
-  const formatTime = (time: number) => {
-    const minutes = Math.floor(time / 60);
-    const seconds = Math.floor(time % 60);
-    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-  };
-
+  // Probe the native side once so a broken bridge is visible early.
   useEffect(() => {
-    const checkTauri = async () => {
-      try {
-        const result = await invoke('is_recording');
-        console.log('Tauri is initialized and ready, is_recording result:', result);
-      } catch (error) {
-        console.error('Tauri initialization error:', error);
-        alert('Failed to initialize recording. Please check the console for details.');
-      }
-    };
-    checkTauri();
+    invoke('is_recording').catch((error) => {
+      console.error('Tauri initialization error:', error);
+      toast.error("Couldn't connect to the recorder. Restart Swaraloka.");
+    });
   }, []);
 
   const handleStartRecording = useCallback(async () => {
-    if (isStarting || isValidatingModel || isStartingRecording) return;
-    console.log('Starting recording...');
-    console.log('Selected devices:', selectedDevices);
-    console.log('Meeting name:', meetingName);
-    console.log('Current isRecording state:', isRecording);
-
-    setShowPlayback(false);
-    setTranscript(''); // Clear any previous transcript
-    setSpeechDetected(false); // Reset speech detection on new recording
-
+    if (isStarting || isStartingRecording) return;
+    setDeviceError(null);
+    setIsStarting(true);
     try {
-      // Call the validation callback which will:
-      // 1. Check if model is ready
-      // 2. Show appropriate toast/modal
-      // 3. Call backend if valid
-      // 4. Update UI state
+      // Checks the model, shows toasts/modals and starts the native recording.
       await onRecordingStart();
     } catch (error) {
       console.error('Failed to start recording:', error);
-      console.error('Error details:', {
-        message: error instanceof Error ? error.message : String(error),
-        name: error instanceof Error ? error.name : 'Unknown',
-        stack: error instanceof Error ? error.stack : undefined
-      });
-
-      // Parse error message to provide user-friendly feedback
-      const errorMsg = error instanceof Error ? error.message : String(error);
-
-      // Check for device-related errors
-      if (errorMsg.startsWith('Your saved ') && errorMsg.includes('Choose a device in Recording Settings.')) {
-        setDeviceError({ title: 'Update Audio Device Selection', message: errorMsg });
-      } else if (errorMsg.includes('microphone') || errorMsg.includes('mic') || errorMsg.includes('input')) {
-        setDeviceError({
-          title: 'Microphone Not Available',
-          message: 'Unable to access your microphone. Please check that:\n• Your microphone is connected\n• The app has microphone permissions\n• No other app is using the microphone'
-        });
-      } else if (errorMsg.includes('system audio') || errorMsg.includes('speaker') || errorMsg.includes('output')) {
-        setDeviceError({
-          title: 'System Audio Not Available',
-          message: 'Unable to capture system audio. Please check that:\n• A virtual audio device (like BlackHole) is installed\n• The app has screen recording permissions (macOS)\n• System audio is properly configured'
-        });
-      } else if (errorMsg.includes('permission')) {
-        setDeviceError({
-          title: 'Permission Required',
-          message: 'Recording permissions are required. Please:\n• Grant microphone access in System Settings\n• Grant screen recording access for system audio (macOS)\n• Restart the app after granting permissions'
-        });
-      } else {
-        setDeviceError({
-          title: 'Recording Failed',
-          message: 'Unable to start recording. Please check your audio device settings and try again.'
-        });
-      }
+      setDeviceError(describeStartError(error instanceof Error ? error.message : String(error)));
+    } finally {
+      setIsStarting(false);
     }
-  }, [onRecordingStart, isStarting, isValidatingModel, selectedDevices, meetingName, isRecording]);
+  }, [onRecordingStart, isStarting, isStartingRecording]);
 
   const stopRecordingAction = useCallback(async () => {
-    console.log('Executing stop recording...');
     try {
       setIsProcessing(true);
       const dataDir = await appDataDir();
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const savePath = `${dataDir}/recording-${timestamp}.wav`;
-      console.log('Saving recording to:', savePath);
-      console.log('About to call stop_recording command');
       const result = await invoke<StopOutcome>('stop_recording', {
         args: {
-          save_path: savePath
-        }
+          save_path: savePath,
+        },
       });
+      // Another caller (tray, second click) owns the shutdown.
       if (result !== 'stopped') return;
       onStopInitiated?.();
-      console.log('stop_recording command completed successfully:', result);
-      setRecordingPath(savePath);
-      // setShowPlayback(true);
       setIsProcessing(false);
       onRecordingStop(true);
     } catch (error) {
       console.error('Failed to stop recording:', error);
-      if (error instanceof Error) {
-        console.error('Error details:', {
-          message: error.message,
-          name: error.name,
-          stack: error.stack,
-        });
-        if (error.message.includes('No recording in progress')) {
-          return;
-        }
-      } else if (typeof error === 'string' && error.includes('No recording in progress')) {
-        return;
-      } else if (error && typeof error === 'object' && 'toString' in error) {
-        if (error.toString().includes('No recording in progress')) {
-          return;
-        }
-      }
+      if (isNoRecordingError(error)) return;
       setIsProcessing(false);
       onRecordingStop(false);
     } finally {
@@ -191,33 +167,20 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   }, [onRecordingStop, onStopInitiated]);
 
   const handleStopRecording = useCallback(async () => {
-    console.log('handleStopRecording called - isRecording:', isRecording, 'isStarting:', isStarting, 'isStopping:', isStopping, 'isStartingRecording:', isStartingRecording);
-    if (!isRecording || isStarting || isStopping || isGloballyStopping || isStartingRecording) {
-      console.log('Early return from handleStopRecording due to state check');
-      return;
-    }
-
-    console.log('Stopping recording...');
-
+    if (!isRecording || isStarting || isStopping || isGloballyStopping || isStartingRecording) return;
     setIsStopping(true);
-
-    // Immediately trigger the stop action
     await stopRecordingAction();
-  }, [isRecording, isStarting, isStopping, isGloballyStopping, isStartingRecording, stopRecordingAction, onStopInitiated]);
+  }, [isRecording, isStarting, isStopping, isGloballyStopping, isStartingRecording, stopRecordingAction]);
 
   const handlePauseRecording = useCallback(async () => {
     if (!isRecording || isPaused || isPausing) return;
-
-    console.log('Pausing recording...');
     setIsPausing(true);
-
     try {
+      // isPaused comes back through the recording-paused event.
       await invoke('pause_recording');
-      // isPaused state now managed by RecordingStateContext via events
-      console.log('Recording paused successfully');
     } catch (error) {
       console.error('Failed to pause recording:', error);
-      alert('Failed to pause recording. Please check the console for details.');
+      toast.error("Couldn't pause the recording.");
     } finally {
       setIsPausing(false);
     }
@@ -225,296 +188,149 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
 
   const handleResumeRecording = useCallback(async () => {
     if (!isRecording || !isPaused || isResuming) return;
-
-    console.log('Resuming recording...');
     setIsResuming(true);
-
     try {
+      // isPaused comes back through the recording-resumed event.
       await invoke('resume_recording');
-      // isPaused state now managed by RecordingStateContext via events
-      console.log('Recording resumed successfully');
     } catch (error) {
       console.error('Failed to resume recording:', error);
-      alert('Failed to resume recording. Please check the console for details.');
+      toast.error("Couldn't resume the recording.");
     } finally {
       setIsResuming(false);
     }
   }, [isRecording, isPaused, isResuming]);
 
   useEffect(() => {
-    return () => {
-      // Cleanup on unmount if needed
-    };
-  }, []);
-
-  useEffect(() => {
-    console.log('Setting up recording event listeners');
     let unsubscribes: (() => void)[] = [];
+    let cancelled = false;
 
     const setupListeners = async () => {
       try {
-        // Transcript error listener - handles both regular and actionable errors
-        const transcriptErrorUnsubscribe = await listen('transcript-error', (event) => {
-          console.log('transcript-error event received:', event);
-          console.error('Transcription error received:', event.payload);
-          const errorMessage = event.payload as string;
-
-          console.log('Transcription error:', errorMessage);
-
-          setTranscriptionErrors(prev => {
-            const newCount = prev + 1;
-            console.log('Transcription error count incremented:', newCount);
-            return newCount;
-          });
+        // Plain-text transcription error: the recording is treated as stopped.
+        const transcriptError = await listen<string>('transcript-error', (event) => {
+          console.error('Transcription error received');
           setIsProcessing(false);
-          console.log('Calling onRecordingStop(false) due to transcript error');
           onRecordingStop(false);
-          if (onTranscriptionError) {
-            onTranscriptionError(errorMessage);
-          }
+          onTranscriptionError?.(event.payload);
         });
 
-        // Transcription error listener - handles structured error objects with actionable flag
-        const transcriptionErrorUnsubscribe = await listen<TranscriptionErrorPayload>('transcription-error', (event) => {
-          console.log('transcription-error event received:', event);
-          console.error('Transcription error received:', event.payload);
-
-          const errorMessage = event.payload.userMessage || event.payload.error;
-
-          console.log('Transcription error:', errorMessage);
-
-          setTranscriptionErrors(prev => {
-            const newCount = prev + 1;
-            console.log('Transcription error count incremented:', newCount);
-            return newCount;
-          });
+        // Structured error. Toasts and the model selector are handled by useModalState.
+        // An 'active'-phase error does not stop the native recording, so the UI state is left as
+        // it is: the user still sees the recording and can stop it (which saves the audio). The old
+        // code called onRecordingStop(false) here, which showed idle while the backend kept recording.
+        const transcriptionError = await listen<TranscriptionErrorPayload>('transcription-error', (event) => {
+          console.error('Transcription error received, phase:', event.payload.phase);
           setIsProcessing(false);
-
-          if (event.payload.phase === 'active') {
-            console.log('Calling onRecordingStop(false) due to active transcription error');
-            onRecordingStop(false);
-          }
-
-          // For actionable errors (like model loading failures), the main page will handle showing the model selector
-          // For regular errors, they are handled by useModalState global listener which shows a toast
         });
 
-        // Pause/Resume events are now handled by RecordingStateContext
-        // No need for duplicate listeners here
-
-        // Speech detected listener - for UX feedback when VAD detects speech
-        const speechDetectedUnsubscribe = await listen('speech-detected', (event) => {
-          console.log('speech-detected event received:', event);
-          setSpeechDetected(true);
-        });
-
-        unsubscribes = [
-          transcriptErrorUnsubscribe,
-          transcriptionErrorUnsubscribe,
-          speechDetectedUnsubscribe
-        ];
-        console.log('Recording event listeners set up successfully');
+        unsubscribes = [transcriptError, transcriptionError];
+        if (cancelled) unsubscribes.forEach((fn) => fn());
       } catch (error) {
         console.error('Failed to set up recording event listeners:', error);
       }
     };
 
     setupListeners();
-
     return () => {
-      console.log('Cleaning up recording event listeners');
-      unsubscribes.forEach(unsubscribe => {
-        if (unsubscribe && typeof unsubscribe === 'function') {
-          unsubscribe();
-        }
+      cancelled = true;
+      unsubscribes.forEach((unsubscribe) => {
+        if (typeof unsubscribe === 'function') unsubscribe();
       });
     };
   }, [onRecordingStop, onTranscriptionError]);
 
+  const showProcessing = (isProcessing || isGloballyStopping) && !isParentProcessing;
+  const startBusy = isStarting || isStartingRecording;
+  const transientLabel = isPausing ? 'Pausing…' : isResuming ? 'Resuming…' : isStopping ? 'Stopping…' : '';
+
   return (
-    <TooltipProvider>
-      <div className="flex flex-col space-y-2">
-        <div className="flex items-center space-x-2 bg-white rounded-full shadow-lg px-4 py-2">
-          {(isProcessing || isGloballyStopping) && !isParentProcessing ? (
-            <div className="flex items-center space-x-2">
-              <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-gray-900"></div>
-              <span className="text-sm text-gray-600">Processing recording...</span>
-            </div>
-          ) : (
-            <>
-              {showPlayback ? (
-                <>
-                  <button
-                    onClick={handleStartRecording}
-                    className="w-10 h-10 flex items-center justify-center bg-red-500 rounded-full text-white hover:bg-red-600 transition-colors"
-                  >
-                    <Mic size={16} />
-                  </button>
-
-                  <div className="w-px h-6 bg-gray-200 mx-1" />
-
-                  <div className="flex items-center space-x-1 mx-2">
-                    <div className="text-sm text-gray-600 min-w-[40px]">
-                      {formatTime(currentTime)}
-                    </div>
-                    <div
-                      className="relative w-24 h-1 bg-gray-200 rounded-full"
-                    >
-                      <div
-                        className="absolute h-full bg-blue-500 rounded-full"
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                    <div className="text-sm text-gray-600 min-w-[40px]">
-                      {formatTime(duration)}
-                    </div>
-                  </div>
-
-                  <button
-                    className="w-10 h-10 flex items-center justify-center bg-gray-300 rounded-full text-white cursor-not-allowed"
-                    disabled
-                  >
-                    <Play size={16} />
-                  </button>
-                </>
-              ) : (
-                <>
-                  {!isRecording ? (
-                    // Start recording button
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <button
-                          onClick={() => {
-                            handleStartRecording();
-                          }}
-                          disabled={isStarting || isProcessing || isRecordingDisabled || isValidatingModel || isStartingRecording}
-                          className={`w-12 h-12 flex items-center justify-center ${isStarting || isProcessing || isValidatingModel || isStartingRecording ? 'bg-gray-400' : 'bg-red-500 hover:bg-red-600'
-                            } rounded-full text-white transition-colors relative`}
-                        >
-                          {isValidatingModel || isStartingRecording ? (
-                            <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
-                          ) : (
-                            <Mic size={20} />
-                          )}
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        <p>Start recording</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    // Recording controls (pause/resume + stop)
-                    <>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            onClick={() => {
-                              if (isPaused) {
-                                handleResumeRecording();
-                              } else {
-                                handlePauseRecording();
-                              }
-                            }}
-                            disabled={isPausing || isResuming || isStopping}
-                            className={`w-10 h-10 flex items-center justify-center ${isPausing || isResuming || isStopping
-                              ? 'bg-gray-200 border-2 border-gray-300 text-gray-400'
-                              : 'bg-white border-2 border-gray-300 text-gray-600 hover:border-gray-400 hover:bg-gray-50'
-                              } rounded-full transition-colors relative`}
-                          >
-                            {isPaused ? <Play size={16} /> : <Pause size={16} />}
-                            {(isPausing || isResuming) && (
-                              <div className="absolute -top-8 text-gray-600 font-medium text-xs">
-                                {isPausing ? 'Pausing...' : 'Resuming...'}
-                              </div>
-                            )}
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>{isPaused ? 'Resume recording' : 'Pause recording'}</p>
-                        </TooltipContent>
-                      </Tooltip>
-
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            onClick={() => {
-                              handleStopRecording();
-                            }}
-                            disabled={isStopping || isPausing || isResuming || isStartingRecording}
-                            className={`w-10 h-10 flex items-center justify-center ${isStopping || isPausing || isResuming || isStartingRecording ? 'bg-gray-400' : 'bg-red-500 hover:bg-red-600'
-                              } rounded-full text-white transition-colors relative`}
-                          >
-                            <Square size={16} />
-                            {isStopping && (
-                              <div className="absolute -top-8 text-gray-600 font-medium text-xs">
-                                Stopping...
-                              </div>
-                            )}
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>Stop recording</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </>
-                  )}
-
-                  <div className="flex items-center space-x-1 mx-4">
-                    {barHeights.map((height, index) => (
-                      <div
-                        key={index}
-                        className={`w-1 rounded-full transition-all duration-200 ${isPaused ? 'bg-orange-500' : 'bg-red-500'
-                          }`}
-                        style={{
-                          height: isRecording && !isPaused ? height : '4px',
-                          opacity: isPaused ? 0.6 : 1,
-                        }}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
-            </>
-          )}
+    <div className="flex w-full flex-col items-center gap-3">
+      {showProcessing ? (
+        <div className="flex h-16 items-center text-body text-muted" role="status">
+          Saving recording…
         </div>
-
-        {/* Show validation status only */}
-        {isValidatingModel && (
-          <div className="text-xs text-gray-600 text-center mt-2">
-            Validating speech recognition...
-          </div>
-        )}
-
-        {/* Device error alert */}
-        {deviceError && (
-          <Alert variant="destructive" className="mt-4 border-red-300 bg-red-50">
-            <AlertCircle className="h-5 w-5 text-red-600" />
+      ) : !isRecording ? (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              handleStartRecording();
+            }}
+            disabled={startBusy || isProcessing || isRecordingDisabled}
+            aria-label="Start recording"
+            aria-busy={startBusy || undefined}
+            title="Start recording"
+            className={`group size-[72px] border-[3px] border-ink p-1 ${ROUND}`}
+          >
+            <span className="flex size-full items-center justify-center rounded-full bg-rec transition-opacity duration-150 ease-out group-hover:opacity-90">
+              {startBusy ? (
+                <span
+                  aria-hidden="true"
+                  className="inline-block size-5 animate-spin rounded-full border-2 border-on-rec border-r-transparent motion-reduce:animate-none"
+                />
+              ) : null}
+            </span>
+          </button>
+          <span className="sr-only" role="status" aria-live="polite">
+            {startBusy ? 'Starting recording…' : ''}
+          </span>
+        </>
+      ) : (
+        <>
+          <div className="flex items-center gap-6">
             <button
-              onClick={() => setDeviceError(null)}
-              className="absolute right-3 top-3 text-red-600 hover:text-red-800 transition-colors"
-              aria-label="Close alert"
+              type="button"
+              onClick={() => {
+                if (isPaused) handleResumeRecording();
+                else handlePauseRecording();
+              }}
+              disabled={isPausing || isResuming || isStopping}
+              aria-label={isPaused ? 'Resume' : 'Pause'}
+              title={isPaused ? 'Resume' : 'Pause'}
+              className={`size-12 bg-bg text-ink shadow-[0_0_0_1px_rgb(var(--border))] hover:bg-fill ${ROUND}`}
             >
-              <X className="h-4 w-4" />
+              {isPaused ? (
+                <Play className="size-5 fill-current" aria-hidden="true" />
+              ) : (
+                <Pause className="size-5 fill-current" aria-hidden="true" />
+              )}
             </button>
-            <AlertTitle className="text-red-800 font-semibold mb-2">
-              {deviceError.title}
-            </AlertTitle>
-            <AlertDescription className="text-red-700">
-              {deviceError.message.split('\n').map((line, i) => (
-                <div key={i} className={i > 0 ? 'ml-2' : ''}>
-                  {line}
-                </div>
-              ))}
-            </AlertDescription>
-          </Alert>
-        )}
 
-        {/* {showPlayback && recordingPath && (
-        <div className="text-sm text-gray-600 px-4">
-          Recording saved to: {recordingPath}
+            <button
+              type="button"
+              onClick={() => {
+                handleStopRecording();
+              }}
+              disabled={isStopping || isPausing || isResuming || isStartingRecording}
+              aria-label="Stop recording"
+              title="Stop recording"
+              className={`size-16 bg-brand hover:bg-brand-2 ${ROUND}`}
+            >
+              <span aria-hidden="true" className="size-[22px] rounded-[6px] bg-on-brand" />
+            </button>
+
+            {/* Keeps the stop button centred. */}
+            <span className="size-12" aria-hidden="true" />
+          </div>
+          <span className="h-4 text-small text-muted" role="status" aria-live="polite">
+            {transientLabel}
+          </span>
+        </>
+      )}
+
+      {deviceError && (
+        <div role="alert" className="flex w-full max-w-md flex-col items-center gap-1 text-center">
+          <p className="text-body font-medium text-rec">{deviceError.title}</p>
+          <p className="whitespace-pre-line text-footnote text-muted">{deviceError.message}</p>
+          <button
+            type="button"
+            onClick={() => setDeviceError(null)}
+            className="mt-1 rounded-full px-2 text-footnote font-medium text-ink transition-colors hover:bg-fill"
+          >
+            Dismiss
+          </button>
         </div>
-      )} */}
-      </div>
-    </TooltipProvider>
+      )}
+    </div>
   );
 };

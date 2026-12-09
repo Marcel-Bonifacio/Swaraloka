@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import { clsx } from 'clsx';
 import {
   ModelStatus,
   ParakeetAPI,
@@ -12,6 +12,10 @@ import {
   getModelDisplayInfo,
   getModelDisplayName
 } from '../lib/parakeet';
+import { SettingsGroup } from '@/components/molecules/settings-section';
+import { ModelCard, type ModelCardState } from '@/components/molecules/model-card';
+import { ModelListError, ModelListSkeleton, ModelManagerHeader } from '@/components/molecules/model-list';
+import { errorText } from '@/components/molecules/error-text';
 
 interface ParakeetModelManagerProps {
   selectedModel?: string;
@@ -71,11 +75,8 @@ export function ParakeetModelManager({
         setInitialized(true);
       } catch (err) {
         console.error('Failed to initialize Parakeet:', err);
-        setError(err instanceof Error ? err.message : 'Failed to load models');
-        toast.error('Failed to load transcription models', {
-          description: err instanceof Error ? err.message : 'Unknown error',
-          duration: 5000
-        });
+        // The list shows the error in place of the models, so no toast.
+        setError(errorText(err, 'No details available.'));
       } finally {
         setLoading(false);
       }
@@ -113,7 +114,7 @@ export function ParakeetModelManager({
                     : model
                 )
               );
-              toast.info(`${getModelDisplayName(modelName)} download cancelled`, {
+              toast(`Download of ${getModelDisplayName(modelName)} cancelled.`, {
                 duration: 3000
               });
               return;
@@ -169,8 +170,7 @@ export function ParakeetModelManager({
             // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
 
-            toast.success(`${displayInfo?.icon || '✓'} ${displayName} ready!`, {
-              description: 'Model downloaded and ready to use',
+            toast.success(`${displayName} downloaded.`, {
               duration: 4000
             });
 
@@ -209,11 +209,11 @@ export function ParakeetModelManager({
             // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
 
-            toast.error(`Failed to download ${displayName}`, {
+            toast.error(`Couldn't download ${displayName}.`, {
               description: error,
               duration: 6000,
               action: {
-                label: 'Retry',
+                label: 'Try again',
                 onClick: () => downloadModel(modelName)
               }
             });
@@ -235,7 +235,7 @@ export function ParakeetModelManager({
             ? failedRegistration.reason.message
             : typeof failedRegistration.reason === 'string'
               ? failedRegistration.reason
-              : 'Failed to listen for Parakeet model updates';
+              : "Couldn't track the Parakeet download.";
           setError(message);
           setLoading(false);
         }
@@ -275,16 +275,16 @@ export function ParakeetModelManager({
     try {
       const outcome = await ParakeetAPI.cancelDownload(modelName);
       if (outcome === 'pending') {
-        toast.info(`Cancelling ${displayName}...`, {
-          description: 'The download is still shutting down. Retry will be available when cleanup completes.',
+        toast(`Cancelling ${displayName}…`, {
+          description: 'You can download it again when the cancellation finishes.',
           duration: 4000
         });
       }
     } catch (err) {
       clearCancellingModel(modelName);
       console.error('Failed to cancel download:', err);
-      toast.error('Failed to cancel download', {
-        description: err instanceof Error ? err.message : 'Unknown error',
+      toast.error(`Couldn't cancel the download of ${displayName}.`, {
+        description: errorText(err, ''),
         duration: 4000
       });
     }
@@ -293,9 +293,6 @@ export function ParakeetModelManager({
   const downloadModel = async (modelName: string) => {
     if (downloadingModels.has(modelName) || cancellingModels.has(modelName)) return;
     clearCancellingModel(modelName);
-
-    const displayInfo = getModelDisplayInfo(modelName);
-    const displayName = displayInfo?.friendlyName || modelName;
 
     try {
       setDownloadingModels(prev => new Set([...prev, modelName]));
@@ -308,11 +305,6 @@ export function ParakeetModelManager({
         )
       );
 
-      toast.info(`Downloading ${displayName}...`, {
-        description: 'This may take a few minutes',
-        duration: 5000  // Auto-dismiss after 5 seconds
-      });
-
       await ParakeetAPI.downloadModel(modelName);
     } catch (err) {
       console.error('Download failed:', err);
@@ -322,7 +314,7 @@ export function ParakeetModelManager({
         return newSet;
       });
 
-      const errorMessage = err instanceof Error ? err.message : 'Download failed';
+      const errorMessage = errorText(err, "Couldn't download the model.");
       setModels(prev =>
         prev.map(model =>
           model.name === modelName ? { ...model, status: { Error: errorMessage } } : model
@@ -342,7 +334,7 @@ export function ParakeetModelManager({
 
     const displayInfo = getModelDisplayInfo(modelName);
     const displayName = displayInfo?.friendlyName || modelName;
-    toast.success(`Switched to ${displayName}`, {
+    toast.success(`Using ${displayName} for transcription.`, {
       duration: 3000
     });
   };
@@ -358,8 +350,7 @@ export function ParakeetModelManager({
       const modelList = await ParakeetAPI.getAvailableModels();
       setModels(modelList);
 
-      toast.success(`${displayName} deleted`, {
-        description: 'Model removed to free up space',
+      toast.success(`${displayName} deleted.`, {
         duration: 3000
       });
 
@@ -369,325 +360,128 @@ export function ParakeetModelManager({
       }
     } catch (err) {
       console.error('Failed to delete model:', err);
-      toast.error(`Failed to delete ${displayName}`, {
-        description: err instanceof Error ? err.message : 'Delete failed',
+      toast.error(`Couldn't delete ${displayName}.`, {
+        description: errorText(err, ''),
         duration: 4000
       });
     }
   };
 
+  const openModelsFolder = async () => {
+    try {
+      await ParakeetAPI.openModelsFolder();
+    } catch (err) {
+      console.error('Failed to open models folder:', err);
+      toast.error("Couldn't open the models folder.", { description: errorText(err, '') || undefined });
+    }
+  };
+
   if (loading) {
-    return (
-      <div className={`space-y-3 ${className}`}>
-        <div className="animate-pulse space-y-3">
-          <div className="h-20 bg-gray-100 rounded-lg"></div>
-          <div className="h-20 bg-gray-100 rounded-lg"></div>
-        </div>
-      </div>
-    );
+    return <ModelListSkeleton count={2} className={className} />;
   }
 
   if (error) {
-    return (
-      <div className={`bg-red-50 border border-red-200 rounded-lg p-4 ${className}`}>
-        <p className="text-sm text-red-800">Failed to load models</p>
-        <p className="text-xs text-red-600 mt-1">{error}</p>
-      </div>
-    );
+    return <ModelListError message={error} className={className} />;
   }
 
-  const recommendedModel = models.find(m =>
-    m.name === 'parakeet-tdt-0.6b-v3-int8'
-  );
-  const otherModels = models.filter(m =>
-    m.name !== 'parakeet-tdt-0.6b-v3-int8'
-  );
+  const RECOMMENDED = 'parakeet-tdt-0.6b-v3-int8';
+  // The recommended model first, then the rest in backend order.
+  const ordered = [
+    ...models.filter(m => m.name === RECOMMENDED),
+    ...models.filter(m => m.name !== RECOMMENDED),
+  ];
 
   return (
-    <div className={`space-y-3 ${className}`}>
-      {/* Recommended Model */}
-      {recommendedModel && (
-        <ModelCard
-          model={recommendedModel}
-          isSelected={selectedModel === recommendedModel.name}
-          isRecommended={true}
-          onSelect={() => {
-            if (recommendedModel.status === 'Available') {
-              selectModel(recommendedModel.name);
-            }
-          }}
-          onDownload={() => downloadModel(recommendedModel.name)}
-          onCancel={() => cancelDownload(recommendedModel.name)}
-          onDelete={() => deleteModel(recommendedModel.name)}
-          isDownloading={downloadingModels.has(recommendedModel.name)}
-          isCancelling={cancellingModels.has(recommendedModel.name)}
-        />
-      )}
-
-      {/* Other Models */}
-      {otherModels.length > 0 && (
-        <div className="space-y-3">
-          {otherModels.map(model => (
-            <ModelCard
-              key={model.name}
-              model={model}
-              isSelected={selectedModel === model.name}
-              isRecommended={false}
-              onSelect={() => {
-                if (model.status === 'Available') {
-                  selectModel(model.name);
-                }
-              }}
-              onDownload={() => downloadModel(model.name)}
-              onCancel={() => cancelDownload(model.name)}
-              onDelete={() => deleteModel(model.name)}
-              isDownloading={downloadingModels.has(model.name)}
-              isCancelling={cancellingModels.has(model.name)}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Helper text */}
-      {selectedModel && (
-        <motion.div
-          initial={{ opacity: 0, y: -5 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="text-xs text-gray-500 text-center pt-2"
-        >
-          Using {getModelDisplayName(selectedModel)} for transcription
-        </motion.div>
-      )}
+    <div className={clsx('flex flex-col gap-2', className)}>
+      <ModelManagerHeader
+        status={selectedModel ? <>Using {getModelDisplayName(selectedModel)}.</> : 'No Parakeet model selected.'}
+        onOpenFolder={openModelsFolder}
+      />
+      <SettingsGroup>
+        {ordered.map((model) => (
+          <ParakeetModelCard
+            key={model.name}
+            model={model}
+            isSelected={selectedModel === model.name}
+            isRecommended={model.name === RECOMMENDED}
+            isCancelling={cancellingModels.has(model.name)}
+            onSelect={() => {
+              if (model.status === 'Available') {
+                selectModel(model.name);
+              }
+            }}
+            onDownload={() => downloadModel(model.name)}
+            onCancel={() => cancelDownload(model.name)}
+            onDelete={() => deleteModel(model.name)}
+          />
+        ))}
+      </SettingsGroup>
     </div>
   );
 }
 
-// Model Card Component
-interface ModelCardProps {
+function parakeetCardState(status: ModelStatus, isCancelling: boolean): ModelCardState {
+  if (isCancelling) return 'cancelling';
+  if (typeof status === 'object' && 'Downloading' in status) return 'downloading';
+  if (status === 'Available') return 'available';
+  if (status === 'Missing') return 'missing';
+  if (typeof status === 'object' && 'Corrupted' in status) return 'corrupted';
+  return 'error';
+}
+
+interface ParakeetModelCardProps {
   model: ParakeetModelInfo;
   isSelected: boolean;
   isRecommended: boolean;
+  isCancelling: boolean;
   onSelect: () => void;
   onDownload: () => void;
   onCancel: () => void;
   onDelete: () => void;
-  isDownloading: boolean;
-  isCancelling: boolean;
 }
 
-function ModelCard({
+function ParakeetModelCard({
   model,
   isSelected,
   isRecommended,
+  isCancelling,
   onSelect,
   onDownload,
   onCancel,
   onDelete,
-  isDownloading,
-  isCancelling
-}: ModelCardProps) {
-  const [isHovered, setIsHovered] = useState(false);
+}: ParakeetModelCardProps) {
   const displayInfo = getModelDisplayInfo(model.name);
   const displayName = displayInfo?.friendlyName || model.name;
-  const icon = displayInfo?.icon || '📦';
-  const tagline = displayInfo?.tagline || model.description || '';
-
-  const isAvailable = model.status === 'Available';
-  const isMissing = model.status === 'Missing';
-  const isError = typeof model.status === 'object' && 'Error' in model.status;
-  const isCorrupted = typeof model.status === 'object' && 'Corrupted' in model.status;
-  const downloadProgress =
-    typeof model.status === 'object' && 'Downloading' in model.status
-      ? model.status.Downloading.progress
-      : null;
-  const displayedProgress = downloadProgress ?? 0;
+  const state = parakeetCardState(model.status, isCancelling);
+  const progress =
+    typeof model.status === 'object' && 'Downloading' in model.status ? model.status.Downloading.progress : null;
+  const errorMessage =
+    typeof model.status === 'object' && 'Error' in model.status
+      ? model.status.Error
+      : state === 'corrupted'
+        ? 'The file is damaged. Delete it or download it again.'
+        : undefined;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 5 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-      className={`
-        relative rounded-lg border-2 transition-all cursor-pointer
-        ${isSelected && isAvailable
-          ? 'border-blue-500 bg-blue-50'
-          : isAvailable
-            ? 'border-gray-200 hover:border-gray-300 bg-white'
-            : 'border-gray-200 bg-gray-50'
-        }
-        ${isAvailable ? '' : 'cursor-default'}
-      `}
-      onClick={() => {
-        if (isAvailable) onSelect();
-      }}
-    >
-      {/* Recommended Badge */}
-      {isRecommended && (
-        <div className="absolute -top-2 -right-2 bg-blue-600 text-white text-xs px-2 py-0.5 rounded-full font-medium">
-          Recommended
-        </div>
-      )}
-
-      <div className="p-4">
-        <div className="flex items-start justify-between mb-3">
-          <div className="flex-1">
-            {/* Model Name */}
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-2xl">{icon}</span>
-              <h3 className="font-semibold text-gray-900">{displayName}</h3>
-              {isSelected && isAvailable && (
-                <motion.span
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  className="bg-blue-600 text-white px-2 py-0.5 rounded-full text-xs font-medium flex items-center gap-1"
-                >
-                  ✓
-                </motion.span>
-              )}
-            </div>
-
-            {/* Tagline */}
-            <p className="text-sm text-gray-600 ml-9">{tagline}</p>
-          </div>
-
-          {/* Status/Action */}
-          <div className="ml-4 flex items-center gap-2">
-            {isAvailable && !isCancelling && (
-              <>
-                <div className="flex items-center gap-1.5 text-green-600">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span className="text-xs font-medium">Ready</span>
-                </div>
-                <AnimatePresence>
-                  {isHovered && (
-                    <motion.button
-                      initial={{ opacity: 0, scale: 0.8 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.8 }}
-                      transition={{ duration: 0.15 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete();
-                      }}
-                      className="text-gray-400 hover:text-red-600 transition-colors p-1"
-                      title="Delete model to free up space"
-                    >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
-                    </motion.button>
-                  )}
-                </AnimatePresence>
-              </>
-            )}
-
-            {isMissing && !isCancelling && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDownload();
-                }}
-                className="bg-blue-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
-              >
-                Download
-              </button>
-            )}
-
-            {downloadProgress === null && isError && !isCancelling && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDownload();
-                }}
-                className="bg-red-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-red-700 transition-colors"
-              >
-                Retry
-              </button>
-            )}
-
-            {isCorrupted && !isCancelling && (
-              <div className="flex gap-2">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete();
-                  }}
-                  className="bg-orange-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-orange-700 transition-colors"
-                >
-                  Delete
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDownload();
-                  }}
-                  className="bg-blue-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
-                >
-                  Re-download
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Full-width Download Progress Bar - PROMINENT */}
-        {(downloadProgress !== null || isCancelling) && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            className="mt-3 pt-3 border-t border-gray-200"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-medium text-blue-600">
-                  {isCancelling ? 'Cancelling…' : 'Downloading...'}
-                </span>
-                {!isCancelling && (
-                  <span className="text-sm font-semibold text-blue-600">
-                    {Math.round(displayedProgress)}%
-                  </span>
-                )}
-              </div>
-              {isCancelling ? (
-                <span className="text-xs text-gray-500 font-medium px-2 py-1">
-                  Cancellation requested
-                </span>
-              ) : (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCancel();
-                  }}
-                  className="text-xs text-gray-600 hover:text-red-600 font-medium transition-colors px-2 py-1 rounded hover:bg-red-50"
-                  title="Cancel download"
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-            <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
-              <motion.div
-                className="h-full bg-gradient-to-r from-blue-500 to-blue-600 rounded-full"
-                initial={{ width: 0 }}
-                animate={{ width: `${displayedProgress}%` }}
-                transition={{ duration: 0.3, ease: 'easeOut' }}
-              />
-            </div>
-            <p className="text-xs text-gray-500 mt-1">
-              {model.size_mb ? (
-                <>
-                  {formatFileSize(model.size_mb * displayedProgress / 100)} / {formatFileSize(model.size_mb)}
-                </>
-              ) : (
-                'Downloading...'
-              )}
-            </p>
-          </motion.div>
-        )}
-      </div>
-    </motion.div>
+    <ModelCard
+      name={displayName}
+      tagline={displayInfo?.tagline || model.description || ''}
+      meta={[formatFileSize(model.size_mb)]}
+      badges={model.quantization === 'FP32' ? undefined : 'Int8'}
+      state={state}
+      selected={isSelected}
+      recommended={isRecommended}
+      progress={progress}
+      progressText={
+        progress !== null && model.size_mb
+          ? `${formatFileSize(Math.round((model.size_mb * progress) / 100))} of ${formatFileSize(model.size_mb)}`
+          : undefined
+      }
+      errorText={errorMessage}
+      onSelect={onSelect}
+      onDownload={onDownload}
+      onCancel={onCancel}
+      onDelete={onDelete}
+    />
   );
 }

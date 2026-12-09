@@ -1,58 +1,54 @@
-import React from "react";
-import Image from "next/image";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
-import { VisuallyHidden } from "./ui/visually-hidden";
-import { About } from "./About";
+import { forwardRef } from 'react';
+import { clsx } from 'clsx';
+import { Mark } from './brand/Mark';
+import { useRouter } from '@/lib/navigation';
+
+export interface LogoLockupProps {
+  /** Show only the mark (collapsed sidebar). */
+  collapsed?: boolean;
+  /** Mark size in px. Default 22. */
+  size?: number;
+  className?: string;
+}
+
+/** Horizontal lockup: the monochrome mark plus "Swaraloka" in 17px semibold system type. */
+export function LogoLockup({ collapsed = false, size = 22, className }: LogoLockupProps) {
+  return (
+    <span className={clsx('inline-flex items-center gap-2 text-ink', className)}>
+      <Mark size={size} className="shrink-0" />
+      {collapsed ? (
+        <span className="sr-only">Swaraloka</span>
+      ) : (
+        <span className="text-headline tracking-[-0.01em] text-ink">Swaraloka</span>
+      )}
+    </span>
+  );
+}
 
 interface LogoProps {
   isCollapsed: boolean;
+  className?: string;
 }
 
-const Logo = React.forwardRef<HTMLButtonElement, LogoProps>(
-  ({ isCollapsed }, ref) => {
-    return (
-      <Dialog aria-describedby={undefined}>
-        {isCollapsed ? (
-          <DialogTrigger asChild>
-            <button
-              ref={ref}
-              type="button"
-              className="flex items-center justify-center mb-2 cursor-pointer bg-transparent border-none p-0 hover:opacity-80 transition-opacity"
-              aria-label="About Swaraloka"
-            >
-              <Image
-                src="/logo-collapsed.png"
-                alt="Swaraloka"
-                width={40}
-                height={40}
-                className="object-contain"
-                priority
-              />
-            </button>
-          </DialogTrigger>
-        ) : (
-          <DialogTrigger asChild>
-            <button
-              ref={ref}
-              type="button"
-              className="w-full text-lg text-center border rounded-full bg-blue-50 border-white font-semibold text-gray-700 mb-2 block items-center cursor-pointer hover:opacity-80 transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              aria-label="About Swaraloka"
-            >
-              <span>Swaraloka</span>
-            </button>
-          </DialogTrigger>
-        )}
-        <DialogContent>
-          <VisuallyHidden>
-            <DialogTitle>About Swaraloka</DialogTitle>
-          </VisuallyHidden>
-          <About />
-        </DialogContent>
-      </Dialog>
-    );
-  },
-);
-
-Logo.displayName = "Logo";
+/** Sidebar logo: the lockup as a button that opens Settings > About (the version shows only there). */
+const Logo = forwardRef<HTMLButtonElement, LogoProps>(function Logo({ isCollapsed, className }, ref) {
+  const router = useRouter();
+  return (
+    <button
+      ref={ref}
+      type="button"
+      onClick={() => router.push('/settings?tab=about')}
+      aria-label="About Swaraloka"
+      title="About Swaraloka"
+      className={clsx(
+        'flex items-center rounded-control p-1 transition-colors duration-150 ease-out hover:bg-fill',
+        isCollapsed ? 'justify-center' : 'justify-start',
+        className,
+      )}
+    >
+      <LogoLockup collapsed={isCollapsed} />
+    </button>
+  );
+});
 
 export default Logo;

@@ -65,9 +65,7 @@ export interface SummaryResponse {
   };
 }
 
-// BlockNote-specific types
-export type SummaryFormat = 'legacy' | 'markdown' | 'blocknote';
-
+// Stored BlockNote block shape (read by the markdown converters in lib/summary-markdown)
 export interface BlockNoteBlock {
   id: string;
   type: string;

@@ -50,7 +50,11 @@ After staging the helper, run application commands from `frontend/` with depende
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm run dev` | Next.js UI development server at `http://localhost:3118`; native Tauri behavior requires the desktop app |
+| `pnpm run dev` | Vite UI development server at `http://localhost:3118` (used by `tauri:dev`); in a plain browser native commands fail, so use the desktop app |
+| `pnpm run dev:mock` | Vite UI in a normal browser against a synthetic native layer (`frontend/dev/tauri-mock.ts`, sample data only). Add `?onboarding=1` to show onboarding or `?recording=1` to simulate a recording. For layout work only; it does not exercise native behavior |
+| `pnpm run build` | Type-check, then build the UI into `frontend/out` |
+| `pnpm run typecheck` | Type-check the UI (`tsc --noEmit`) |
+| `bun test --isolate` | UI unit tests in `frontend/tests/` (requires [Bun](https://bun.sh); `--isolate` keeps module mocks from leaking between files) |
 | `pnpm run tauri:dev` | Full Tauri development app with build-time acceleration detection |
 | `pnpm run tauri:build` | Desktop production build |
 | `pnpm run tauri:dev:cpu` | Development app without an explicit GPU feature flag |

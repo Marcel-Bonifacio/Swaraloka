@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search [issues](https://github.com/Marcel-Bonifacio/swaraloka/issues?q=is%3Aissue) and [PRs](https://github.com/Marcel-Bonifacio/swaraloka/pulls?q=is%3Apr) before proposing new work. If an existing request covers your idea, add useful context there instead.
+        Search [issues](https://github.com/Marcel-Bonifacio/Swaraloka/issues?q=is%3Aissue) and [PRs](https://github.com/Marcel-Bonifacio/Swaraloka/pulls?q=is%3Apr) before proposing new work. If an existing request covers your idea, add useful context there instead.
         Discuss substantial features before implementing them. No implementation plan or code is required to explain a user need.
   - type: checkboxes
     id: duplicate-search

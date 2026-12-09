@@ -1,16 +1,25 @@
-import React, { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Mic, Sparkles, Check, Loader2, Download } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
+import { Spinner } from '@/components/ui/spinner';
+import { SettingsGroup } from '@/components/molecules/settings-section';
 import { OnboardingContainer } from '../OnboardingContainer';
+import { OnboardingReady, useOnboardingFinish } from '../OnboardingFinish';
+import { isMacPlatform } from '../platform';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 import { toast } from 'sonner';
-import { motion, AnimatePresence } from 'framer-motion';
 import { getSummaryModelSizeLabel, getSummaryModelSizeMb } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 
 const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
+
+// The native side rejects a second request for a model that is already downloading. That is
+// not a failure: the first download keeps running and keeps sending its own progress.
+const isAlreadyDownloading = (error: unknown) =>
+  String(error ?? '').includes('Download already in progress');
 
 type DownloadStatus = 'waiting' | 'downloading' | 'completed' | 'cancelled' | 'error';
 
@@ -29,21 +38,25 @@ export function DownloadProgressStep() {
     selectedSummaryModel,
     recommendedSummaryModel,
     parakeetDownloaded,
+    parakeetProgressInfo,
     setParakeetDownloaded,
     summaryModelDownloaded,
     setSummaryModelDownloaded,
     startBackgroundDownloads,
-    completeOnboarding,
+    retryParakeetDownload,
   } = useOnboarding();
+  const { finish } = useOnboardingFinish();
 
-  const [isMac, setIsMac] = useState(false);
+  const isMac = isMacPlatform();
 
+  // Start from the last progress the context saw, so coming back to this step mid-download
+  // shows where the download is rather than 0%.
   const [parakeetState, setParakeetState] = useState<DownloadState>({
     status: parakeetDownloaded ? 'completed' : 'waiting',
-    progress: parakeetDownloaded ? 100 : 0,
-    downloadedMb: 0,
-    totalMb: 670,
-    speedMbps: 0,
+    progress: parakeetDownloaded ? 100 : parakeetProgressInfo.percent,
+    downloadedMb: parakeetProgressInfo.downloadedMb,
+    totalMb: parakeetProgressInfo.totalMb || 670,
+    speedMbps: parakeetProgressInfo.speedMbps,
   });
 
   const [summaryState, setSummaryState] = useState<DownloadState>({
@@ -55,6 +68,8 @@ export function DownloadProgressStep() {
   });
 
   const [isCompleting, setIsCompleting] = useState(false);
+  // Presentation only (non-macOS): "Continue" shows the done screen; its button finishes.
+  const [showReady, setShowReady] = useState(false);
   const parakeetDownloadStartedRef = useRef(false);
   const summaryDownloadStartedRef = useRef(false);
   const retryingRef = useRef(false);
@@ -82,18 +97,19 @@ export function DownloadProgressStep() {
     }));
 
     try {
-      await invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL });
+      // Through the context, so a download it already has running is not requested twice.
+      await retryParakeetDownload();
       // Progress events will update state
     } catch (error) {
       console.error('[DownloadProgressStep] Retry failed:', error);
       setParakeetState((prev) => ({
         ...prev,
         status: 'error',
-        error: error instanceof Error ? error.message : 'Retry failed',
+        error: error instanceof Error ? error.message : String(error || "Couldn't restart the download."),
       }));
 
-      toast.error('Download retry failed', {
-        description: 'Please check your connection and try again.',
+      toast.error("Couldn't restart the download.", {
+        description: 'Check your internet connection and try again.',
       });
     } finally {
       // Allow retry again after 2 seconds
@@ -129,7 +145,7 @@ export function DownloadProgressStep() {
       // Call download command directly (no retry command exists for built-in AI)
       const modelName = selectedSummaryModel;
       if (!modelName) {
-        throw new Error('Summary model recommendation is not ready yet');
+        throw new Error("The summary model hasn't been chosen yet. Try again in a moment.");
       }
       await invoke('builtin_ai_download_model', { modelName });
     } catch (error) {
@@ -137,11 +153,11 @@ export function DownloadProgressStep() {
       setSummaryState((prev) => ({
         ...prev,
         status: 'error',
-        error: error instanceof Error ? error.message : 'Retry failed',
+        error: error instanceof Error ? error.message : String(error || "Couldn't restart the download."),
       }));
 
-      toast.error('Summary model download retry failed', {
-        description: 'Please check your connection and try again.',
+      toast.error("Couldn't restart the summary model download.", {
+        description: 'Check your internet connection and try again.',
       });
     } finally {
       // Allow retry again after 2 seconds
@@ -150,20 +166,6 @@ export function DownloadProgressStep() {
       }, 2000);
     }
   };
-
-  // Detect platform on mount
-  useEffect(() => {
-    const checkPlatform = async () => {
-      try {
-        const { platform } = await import('@tauri-apps/plugin-os');
-        setIsMac(platform() === 'macos');
-      } catch (e) {
-        setIsMac(navigator.userAgent.includes('Mac'));
-      }
-    };
-
-    checkPlatform();
-  }, []);
 
   // Start the required transcription model immediately; summary readiness must not block it.
   useEffect(() => {
@@ -242,7 +244,7 @@ export function DownloadProgressStep() {
     const unlistenError = listen<{ modelName: string; error: string }>(
       'parakeet-model-download-error',
       (event) => {
-        if (event.payload.modelName === PARAKEET_MODEL) {
+        if (event.payload.modelName === PARAKEET_MODEL && !isAlreadyDownloading(event.payload.error)) {
           setParakeetState((prev) => ({
             ...prev,
             status: 'error',
@@ -271,6 +273,7 @@ export function DownloadProgressStep() {
       error?: string;
     }>('builtin-ai-download-progress', (event) => {
       const { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
+      if (status === 'error' && isAlreadyDownloading(error)) return;
       if (selectedSummaryModel && model === selectedSummaryModel) {
         setSummaryState((prev) => ({
           ...prev,
@@ -355,8 +358,8 @@ export function DownloadProgressStep() {
         !actuallyAvailable &&
         (parakeetState.status === 'error' || parakeetState.status === 'cancelled')
       ) {
-        toast.error('Transcription engine required', {
-          description: 'Please retry the download before continuing.',
+        toast.error('The transcription model is required.', {
+          description: 'Select Try again to restart the download.',
         });
         return;
       }
@@ -370,8 +373,8 @@ export function DownloadProgressStep() {
 
     // Show toast if downloads still in progress
     if (!downloadsComplete) {
-      toast.info('Downloads will continue in the background', {
-        description: 'You can start using the app. Recording will be available once speech recognition is ready.',
+      toast.info('Downloads continue in the background.', {
+        description: 'You can record once the transcription model is ready.',
         duration: 5000,
       });
     }
@@ -380,178 +383,153 @@ export function DownloadProgressStep() {
       // macOS: Go to Permissions step (will complete after permissions granted)
       goNext();
     } else {
-      // Non-macOS: Complete onboarding immediately (downloads continue in background)
-      setIsCompleting(true);
-      try {
-        await completeOnboarding();
-
-        // Small delay to ensure state is saved before reload
-        await new Promise(resolve => setTimeout(resolve, 100));
-
-        window.location.reload();
-      } catch (error) {
-        console.error('Failed to complete onboarding:', error);
-        toast.error('Failed to complete setup', {
-          description: 'Please try again.',
-        });
-        setIsCompleting(false);
-      }
+      // Non-macOS: show the done screen; "Start recording" there completes onboarding
+      // (downloads continue in the background).
+      setShowReady(true);
     }
   };
 
-  const renderDownloadCard = (
-    title: string,
-    icon: React.ReactNode,
-    state: DownloadState,
-    modelSize: string,
-    sizeUnit = 'MB'
-  ) => (
-    <div className="bg-white rounded-xl border border-gray-200 p-5">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center">
-            {icon}
-          </div>
-          <div>
-            <h3 className="font-medium text-gray-900">{title}</h3>
-            <p className="text-sm text-gray-500">{modelSize}</p>
-          </div>
-        </div>
-        <div>
-          {state.status === 'waiting' && (
-            <span className="text-sm text-gray-500">Waiting...</span>
-          )}
-          {state.status === 'downloading' && (
-            <Loader2 className="w-5 h-5 text-gray-700 animate-spin" />
-          )}
-          {state.status === 'completed' && (
-            <div className="w-6 h-6 rounded-full bg-green-100 flex items-center justify-center">
-              <Check className="w-4 h-4 text-green-600" />
-            </div>
-          )}
-          {state.status === 'error' && (
-            <span className="text-sm text-red-500">Failed</span>
-          )}
-          {state.status === 'cancelled' && (
-            <span className="text-sm text-gray-500">Cancelled</span>
-          )}
-        </div>
-      </div>
+  // Non-macOS finish, from the done screen's "Start recording".
+  const handleStart = async () => {
+    setIsCompleting(true);
+    try {
+      // completeOnboarding(), a 100 ms pause so the state is saved, then window.location.reload().
+      await finish({ delayMs: 100 });
+    } catch (error) {
+      console.error('Failed to complete onboarding:', error);
+      toast.error("Couldn't finish setup.", {
+        description: 'Try again.',
+      });
+      setIsCompleting(false);
+    }
+  };
 
-      {/* Progress Bar */}
-      {(state.status === 'downloading' || state.status === 'completed') && (
-        <div className="space-y-2">
-          <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-gray-700 to-gray-900 rounded-full transition-all duration-300"
-              style={{ width: `${state.progress}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-gray-600">
-              {state.downloadedMb.toFixed(1)} {sizeUnit} / {state.totalMb.toFixed(1)} {sizeUnit}
-            </span>
-            <div className="flex items-center gap-2">
-              {state.speedMbps > 0 && (
-                <span className="text-gray-500">
-                  {state.speedMbps.toFixed(1)} {sizeUnit}/s
-                </span>
-              )}
-              <span className="font-semibold text-gray-900">
-                {Math.round(state.progress)}%
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
+  const parakeetFailed = parakeetState.status === 'error' || parakeetState.status === 'cancelled';
+  const parakeetBusy = !parakeetDownloaded && !parakeetFailed;
+  const continueLabel = parakeetBusy ? 'Downloading transcription model…' : 'Continue';
 
-      {(state.status === 'error' || state.status === 'cancelled') && (
-        <div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-md">
-          <p className="text-sm text-red-600 font-medium">
-            {state.status === 'cancelled' ? 'Download cancelled' : 'Download Error'}
-          </p>
-          {state.error && <p className="text-xs text-red-500 mt-1">{state.error}</p>}
-          {(title === 'Transcription Engine' || title === 'Summary Engine') && (
-            <button
-              onClick={title === 'Transcription Engine' ? handleRetryDownload : handleRetrySummaryDownload}
-              className="mt-3 w-full h-9 px-4 bg-gray-900 hover:bg-gray-800 text-white text-sm font-medium rounded-md transition-colors flex items-center justify-center gap-2"
-            >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                      d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-              Try Again
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
+  if (showReady) {
+    return <OnboardingReady onStart={handleStart} starting={isCompleting} />;
+  }
+
+  const summaryModelName = selectedSummaryModel || recommendedSummaryModel;
+  const summarySize = getSummaryModelSizeLabel(summaryModelName);
 
   return (
     <OnboardingContainer
-      title="Getting things ready"
-      description="You can start using Swaraloka after downloading the Transcription Engine."
+      title="Downloading models"
+      description="You can continue once the transcription model is ready."
       step={3}
-      totalSteps={isMac ? 4 : 3}
-    >
-      <div className="flex flex-col items-center space-y-6">
-        {/* Download Cards */}
-        <div className="w-full max-w-lg space-y-4">
-          {renderDownloadCard(
-            'Transcription Engine',
-            <Mic className="w-5 h-5 text-gray-600" />,
-            parakeetState,
-            '~670 MB'
-          )}
-
-          {renderDownloadCard(
-            'Summary Engine',
-            <Sparkles className="w-5 h-5 text-gray-600" />,
-            summaryState,
-            getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel),
-            'MiB'
-          )}
-        </div>
-
-        {/* Info Message - Only show when Parakeet is downloaded */}
-        <AnimatePresence>
-          {parakeetDownloaded && !summaryModelDownloaded && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.3, ease: 'easeOut' }}
-              className="w-full max-w-lg bg-gray-100 rounded-lg p-4 text-sm text-gray-800"
-            >
-              <div className="flex items-start gap-3">
-                <Download className="w-5 h-5 text-gray-600 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-medium">You can continue while this finishes</p>
-                  <p className="text-gray-700 mt-1">
-                    Download will continue in the background.
-                  </p>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Continue Button */}
-        <div className="w-full max-w-xs">
+      allowStepNavigation
+      footer={
+        <>
           <Button
+            size="lg"
+            className="min-w-[220px]"
             onClick={handleContinue}
-            disabled={!parakeetDownloaded || isCompleting}
-            className="w-full h-11 bg-gray-900 hover:bg-gray-800 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={!parakeetDownloaded}
+            aria-busy={parakeetBusy || undefined}
           >
-            {(isCompleting || !parakeetDownloaded) ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              'Continue'
-            )}
+            {parakeetBusy && <Spinner size={14} className="text-current" />}
+            {continueLabel}
           </Button>
+          {/* Shown once the transcription model is ready and the summary model is still downloading. */}
+          {parakeetDownloaded && !summaryModelDownloaded && (
+            <p className="text-center text-footnote text-muted" role="status">
+              The summary model keeps downloading in the background.
+            </p>
+          )}
+        </>
+      }
+    >
+      <SettingsGroup>
+        <DownloadRow
+          title="Transcription model"
+          detail="Parakeet · about 670 MB"
+          state={parakeetState}
+          onRetry={handleRetryDownload}
+        />
+
+        <DownloadRow
+          title="Summary model"
+          detail={[summaryModelName, summarySize].filter(Boolean).join(' · ')}
+          state={summaryState}
+          sizeUnit="MB"
+          onRetry={handleRetrySummaryDownload}
+        />
+      </SettingsGroup>
+    </OnboardingContainer>
+  );
+}
+
+interface DownloadRowProps {
+  title: string;
+  /** Model name and size, shown under the title. */
+  detail: string;
+  state: DownloadState;
+  sizeUnit?: string;
+  onRetry: () => void;
+}
+
+/** One model as a grouped-list row: name and size, a status on the right, a thin bar while downloading. */
+function DownloadRow({ title, detail, state, sizeUnit = 'MB', onRetry }: DownloadRowProps) {
+  const downloading = state.status === 'downloading';
+  const failed = state.status === 'error' || state.status === 'cancelled';
+  const name = title.toLowerCase();
+
+  return (
+    <section aria-label={title} className="px-4 py-3">
+      <div className="flex min-h-8 items-center gap-4">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-body font-medium text-ink">{title}</h2>
+          {detail && <p className="mt-0.5 truncate text-small text-muted tabular-nums">{detail}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-2 text-footnote tabular-nums" aria-live="polite">
+          {state.status === 'waiting' && <span className="text-muted">Waiting…</span>}
+          {downloading && <span className="font-medium text-ink">{Math.round(state.progress)}%</span>}
+          {state.status === 'completed' && (
+            <span className="flex items-center gap-1.5 text-muted">
+              <Check className="size-4 text-ok" strokeWidth={2.5} aria-hidden="true" />
+              Downloaded
+            </span>
+          )}
+          {failed && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={onRetry}
+              aria-label={`Try downloading the ${name} again`}
+            >
+              Try again
+            </Button>
+          )}
         </div>
       </div>
-    </OnboardingContainer>
+
+      {downloading && (
+        <div className="mt-3 space-y-1.5">
+          <Progress value={state.progress} label={`Downloading ${name}`} />
+          <p className="text-small text-muted tabular-nums">
+            {state.downloadedMb.toFixed(1)} of {state.totalMb.toFixed(1)} {sizeUnit}
+            {state.speedMbps > 0 && (
+              <>
+                {' · '}
+                {state.speedMbps.toFixed(1)} {sizeUnit}/s
+              </>
+            )}
+          </p>
+        </div>
+      )}
+
+      {failed && (
+        <div className="mt-2" role="alert">
+          <p className="text-small text-rec">
+            {state.status === 'cancelled' ? 'Download cancelled.' : `Couldn't download the ${name}.`}
+          </p>
+          {state.error && <p className="mt-0.5 break-words text-small text-muted">{state.error}</p>}
+        </div>
+      )}
+    </section>
   );
 }

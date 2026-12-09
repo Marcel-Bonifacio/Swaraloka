@@ -233,36 +233,36 @@ async fn normalize_legacy_preferences(prefs: &mut RecordingPreferences) {
 pub fn get_default_recordings_folder() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        // Windows: %USERPROFILE%\Music\swaraloka-recordings
+        // Windows: %USERPROFILE%\Music\Swaraloka Recordings
         if let Some(music_dir) = dirs::audio_dir() {
-            music_dir.join("swaraloka-recordings")
+            music_dir.join("Swaraloka Recordings")
         } else {
             // Fallback to Documents if Music folder is not available
             dirs::document_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
-                .join("swaraloka-recordings")
+                .join("Swaraloka Recordings")
         }
     }
 
     #[cfg(target_os = "macos")]
     {
-        // macOS: ~/Movies/swaraloka-recordings
+        // macOS: ~/Movies/Swaraloka Recordings
         if let Some(movies_dir) = dirs::video_dir() {
-            movies_dir.join("swaraloka-recordings")
+            movies_dir.join("Swaraloka Recordings")
         } else {
             // Fallback to Documents if Movies folder is not available
             dirs::document_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
-                .join("swaraloka-recordings")
+                .join("Swaraloka Recordings")
         }
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        // Linux/Others: ~/Documents/swaraloka-recordings
+        // Linux/Others: ~/Documents/Swaraloka Recordings
         dirs::document_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("swaraloka-recordings")
+            .join("Swaraloka Recordings")
     }
 }
 

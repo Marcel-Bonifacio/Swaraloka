@@ -1,11 +1,12 @@
-"use client"
 import { useSidebar } from "@/components/Sidebar/SidebarProvider";
-import { useState, useEffect, useCallback, Suspense } from "react";
-import { MeetingSummary, SummaryProcessResponse, Transcript } from "@/types";
+import { useState, useEffect, useCallback } from "react";
+import type { MeetingSummary, SummaryProcessResponse, Transcript } from "@/types";
 import PageContent from "./page-content";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { invoke } from "@tauri-apps/api/core";
-import { LoaderIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Spinner } from "@/components/ui/spinner";
 import { useConfig } from "@/contexts/ConfigContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
 import { parseSummaryContent } from "@/lib/summary-content";
@@ -54,10 +55,10 @@ function MeetingDetailsContent() {
     try {
       const models = await invoke('get_ollama_models', { endpoint: null }) as any[];
       const hasGemma = models.some((m: any) => m.name === 'gemma3:1b');
-      console.log('🔍 Checked for gemma3:1b:', hasGemma);
+      console.log('Checked for gemma3:1b:', hasGemma);
       return hasGemma;
     } catch (error) {
-      console.error('❌ Failed to check Ollama models:', error);
+      console.error('Failed to check Ollama models:', error);
       return false;
     }
   }, []);
@@ -96,7 +97,7 @@ function MeetingDetailsContent() {
       const hasGemma = await checkForGemmaModel();
 
       if (hasGemma) {
-        console.log('💾 DB empty, using gemma3:1b as initial default');
+        console.log('No summary model configured, using gemma3:1b as initial default');
 
         await invoke('api_save_model_config', {
           provider: 'ollama',
@@ -108,10 +109,10 @@ function MeetingDetailsContent() {
 
         setShouldAutoGenerate(true);
       } else {
-        console.log('⚠️ No model configured and gemma3:1b not found');
+        console.log('No model configured and gemma3:1b not found');
       }
     } catch (error) {
-      console.error('❌ Failed to setup auto-generation:', error);
+      console.error('Failed to set up auto-generation:', error);
     }
 
     setHasCheckedAutoGen(true);
@@ -125,8 +126,6 @@ function MeetingDetailsContent() {
     }
 
     if (metadata) {
-      console.log('Meeting metadata loaded:', metadata);
-
       // Build meeting details from metadata and paginated transcripts
       setMeetingDetails({
         id: metadata.id,
@@ -136,11 +135,15 @@ function MeetingDetailsContent() {
         transcripts: transcripts, // Paginated transcripts from hook
         folder_path: metadata.folder_path, // For retranscription feature
       });
-
-      // Sync with sidebar context
-      setCurrentMeeting({ id: metadata.id, title: metadata.title });
     }
-  }, [metadata, transcripts, meetingId, isLoadingTranscripts, setCurrentMeeting]);
+  }, [metadata, transcripts, meetingId, isLoadingTranscripts]);
+
+  // Sync with sidebar context only when metadata is (re)loaded, not on every transcript page:
+  // metadata.title goes stale after a rename and would otherwise undo it.
+  useEffect(() => {
+    if (isLoadingTranscripts || !metadata || metadata.id !== meetingId) return;
+    setCurrentMeeting({ id: metadata.id, title: metadata.title });
+  }, [metadata, meetingId, isLoadingTranscripts, setCurrentMeeting]);
 
   // Handle transcript loading errors
   useEffect(() => {
@@ -246,26 +249,25 @@ function MeetingDetailsContent() {
   }, [meetingDetails, meetingSummary, summaryResponse, isLoading, hasCheckedAutoGen, setupAutoGeneration]);
 
   if (error) {
+    const noMeeting = !meetingId || meetingId === 'intro-call';
     return (
-      <div className="flex items-center justify-center h-screen">
-        <div className="text-center">
-          <p className="text-red-500 mb-4">{error}</p>
-          <button
-            onClick={() => router.push('/')}
-            className="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600"
-          >
-            Go Back
-          </button>
-        </div>
+      <div className="flex h-full items-center justify-center p-6">
+        <EmptyState
+          title={noMeeting ? 'No meeting selected' : "Couldn't open this meeting"}
+          description={<span role="alert">{noMeeting ? 'Choose a meeting in the sidebar.' : error}</span>}
+          action={
+            <Button type="button" variant="secondary" onClick={() => router.push('/')}>
+              Back to meetings
+            </Button>
+          }
+        />
       </div>
     );
   }
 
   // Show loading spinner while initial data loads
   if (isLoading || !meetingDetails || meetingDetails.id !== meetingId) {
-    return <div className="flex items-center justify-center h-screen">
-      <LoaderIcon className="animate-spin size-6 " />
-    </div>;
+    return <MeetingLoading />;
   }
 
   return <PageContent
@@ -292,14 +294,14 @@ function MeetingDetailsContent() {
   />;
 }
 
-export default function MeetingDetails() {
+function MeetingLoading() {
   return (
-    <Suspense fallback={
-      <div className="flex items-center justify-center h-screen">
-        <LoaderIcon className="animate-spin size-6" />
-      </div>
-    }>
-      <MeetingDetailsContent />
-    </Suspense>
+    <div className="flex h-full items-center justify-center">
+      <Spinner size={20} label="Loading meeting" />
+    </div>
   );
+}
+
+export default function MeetingDetails() {
+  return <MeetingDetailsContent />;
 }

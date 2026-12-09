@@ -1,26 +1,24 @@
 import React from 'react';
-import { Upload } from 'lucide-react';
-import { getAudioFormatsDisplayList } from '@/constants/audioFormats';
 
 interface ImportDropOverlayProps {
   visible: boolean;
 }
 
+/**
+ * Full-window hint shown while an audio file is dragged over the app: --bg at 90% with a dashed
+ * --border outline and one line of text. No blur. It never catches pointer events.
+ */
 export function ImportDropOverlay({ visible }: ImportDropOverlayProps) {
   if (!visible) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm
-                 flex items-center justify-center pointer-events-none
-                 transition-opacity duration-200"
+      className="pointer-events-none fixed inset-0 z-50 flex bg-bg/90 p-4"
+      role="status"
+      aria-live="polite"
     >
-      <div className="border-2 border-dashed border-blue-400 rounded-2xl
-                      p-12 text-center bg-blue-950/50 shadow-2xl
-                      transform scale-100 transition-transform">
-        <Upload className="h-16 w-16 text-blue-400 mx-auto mb-4" />
-        <p className="text-xl font-medium text-white">Drop audio file to import</p>
-        <p className="text-sm text-blue-300 mt-2">{getAudioFormatsDisplayList()}</p>
+      <div className="flex flex-1 items-center justify-center rounded-panel border-2 border-dashed border-border">
+        <p className="text-headline text-ink">Drop audio to import</p>
       </div>
     </div>
   );

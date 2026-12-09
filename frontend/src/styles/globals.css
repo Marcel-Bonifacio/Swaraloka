@@ -1,0 +1,286 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Swaraloka design tokens: monochrome, white (light) or OLED black (dark).
+ * Colours are stored as space-separated RGB channels so Tailwind opacity
+ * modifiers work (bg-ink/10). Use them in CSS as rgb(var(--ink)).
+ * Light by default; dark follows the OS through the `dark` class that
+ * src/main.tsx sets on <html>.
+ *
+ * The only colours are functional: --rec (recording, destructive), --ok
+ * (switch on, success ticks) and --warn (warnings). Everything else is grey.
+ */
+@layer base {
+  :root {
+    --canvas: 245 245 247;    /* #F5F5F7 window background behind the sidebar and main panel */
+    --bg: 255 255 255;        /* #FFFFFF main panel and page surfaces */
+    --panel: 255 255 255;     /* #FFFFFF dialogs, popovers, menus */
+    --raised: 255 255 255;    /* #FFFFFF floating surfaces (menus, popovers, dialogs, toasts) */
+    --sidebar: 245 245 247;   /* #F5F5F7 sidebar (sits on the canvas) */
+    --subtle: 245 245 247;    /* #F5F5F7 grouped-list rows, inputs, segmented track, hover */
+    --border: 229 229 234;    /* #E5E5EA hairlines */
+    --ink: 29 29 31;          /* #1D1D1F headings and primary text */
+    --text: 29 29 31;         /* #1D1D1F body text */
+    --muted: 110 110 115;     /* #6E6E73 secondary text */
+    --brand: 29 29 31;        /* #1D1D1F primary buttons, selected states, focus ring */
+    --brand-2: 0 0 0;         /* #000000 primary button hover */
+    --on-brand: 255 255 255;  /* text on --brand fills */
+    --rec: 255 59 48;         /* #FF3B30 record button, recording dot, red fills */
+    --rec-text: 215 0 21;     /* #D70015 red text and the destructive pill (5.4:1 on white, WCAG AA) */
+    --on-rec: 255 255 255;    /* text and marks on red fills */
+    --ok: 36 138 61;          /* #248A3D switch on, success ticks */
+    --warn: 178 80 0;         /* #B25000 warnings */
+    --cyan: 110 110 115;      /* legacy accent, now --muted */
+    --violet: 110 110 115;    /* legacy accent, now --muted */
+
+    /*
+     * Translucent fills (Apple's "fill" colours) for secondary buttons, hovers, input fields,
+     * segmented tracks and chips. On --bg they look like --subtle; unlike --subtle they stay
+     * visible on --subtle rows and on --raised surfaces in dark mode.
+     */
+    --fill: rgb(0 0 0 / 0.045);
+    --fill-strong: rgb(0 0 0 / 0.09);
+
+    --radius-control: 8px;
+    --radius-card: 12px;
+    --radius-dialog: 16px;
+    --radius-panel: 16px;
+    /* Menus, popovers, dialogs and toasts. Dark mode has no shadow, only a 1px border. */
+    --shadow-pop: 0 8px 30px rgb(0 0 0 / 0.12);
+    /* The inset main panel. */
+    --panel-border: rgb(0 0 0 / 0.06);
+    /* Hairline around floating surfaces: faint in light (the shadow does the work), --border in dark. */
+    --raised-border: rgb(0 0 0 / 0.06);
+    --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.04);
+    --backdrop: rgb(0 0 0 / 0.25);
+
+    color-scheme: light;
+  }
+
+  .dark {
+    --canvas: 0 0 0;          /* #000000 */
+    --bg: 0 0 0;              /* #000000 */
+    --panel: 0 0 0;           /* #000000 */
+    --raised: 28 28 30;       /* #1C1C1E */
+    --sidebar: 0 0 0;         /* #000000 */
+    --subtle: 28 28 30;       /* #1C1C1E */
+    --border: 44 44 46;       /* #2C2C2E */
+    --ink: 245 245 247;       /* #F5F5F7 */
+    --text: 245 245 247;      /* #F5F5F7 */
+    --muted: 152 152 157;     /* #98989D */
+    --brand: 245 245 247;     /* #F5F5F7 */
+    --brand-2: 255 255 255;   /* #FFFFFF */
+    --on-brand: 0 0 0;        /* #000000 */
+    --rec: 255 69 58;         /* #FF453A */
+    --rec-text: 255 69 58;    /* #FF453A (6.2:1 on black) */
+    --on-rec: 255 255 255;
+    --ok: 48 209 88;          /* #30D158 */
+    --warn: 255 159 10;       /* #FF9F0A */
+    --cyan: 152 152 157;
+    --violet: 152 152 157;
+
+    --fill: rgb(255 255 255 / 0.1);
+    --fill-strong: rgb(255 255 255 / 0.16);
+
+    /* No shadows in dark ("0 0 #0000" rather than "none" so Tailwind's shadow lists stay valid). */
+    --shadow-pop: 0 0 #0000;
+    --panel-border: #1c1c1e;
+    --raised-border: rgb(44 44 46);
+    --shadow-panel: 0 0 #0000;
+    --backdrop: rgb(0 0 0 / 0.6);
+
+    color-scheme: dark;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-body text-text antialiased;
+    overflow: hidden;
+    font-feature-settings: 'kern';
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply text-ink;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--brand));
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgb(var(--ink) / 0.15);
+  }
+
+  /* Native <dialog> used by the UI kit (Dialog, Sheet). No blur: it costs GPU time on old laptops. */
+  dialog::backdrop {
+    background: var(--backdrop);
+  }
+
+  /* Make the window draggable */
+  .titlebar {
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  /* Thin scrollbars */
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgb(var(--muted) / 0.35);
+    border-radius: 3px;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--muted) / 0.6);
+  }
+
+  .custom-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--muted) / 0.35) transparent;
+  }
+
+  /* BlockNote editor (lazy summary editor): let the parent handle sizing and scrolling. */
+  .bn-container,
+  .bn-editor {
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+  }
+
+  .ProseMirror {
+    overflow: visible !important;
+  }
+
+  .bn-block-outer {
+    max-width: 100% !important;
+  }
+
+  .bn-default-styles {
+    max-width: none !important;
+  }
+
+  [data-node-type] {
+    overflow: visible !important;
+  }
+}
+
+@layer components {
+  /*
+   * The inset main content panel: white (light) or black (dark), 16px radius, a hairline and,
+   * in light mode only, a soft shadow. The layout places it 8px from the window's top, right and
+   * bottom edges, with the sidebar on the canvas to its left.
+   */
+  .main-panel {
+    background-color: rgb(var(--bg));
+    border: 1px solid var(--panel-border);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-panel);
+  }
+
+  /* Floating surfaces (menus, popovers, dialogs, toasts): --raised, hairline, light-only shadow. */
+  .surface-raised {
+    background-color: rgb(var(--raised));
+    border: 1px solid var(--raised-border);
+    box-shadow: var(--shadow-pop);
+  }
+
+  /*
+   * Grouped list (macOS System Settings): --subtle background, 12px radius, hairline separators
+   * between rows inset 16px from the left. Used by SettingsGroup; usable on any list of rows.
+   */
+  .grouped-list {
+    background-color: rgb(var(--subtle));
+    border-radius: var(--radius-card);
+  }
+
+  /*
+   * Inside dialogs and other floating surfaces the group uses the translucent --fill: in dark mode
+   * --subtle and --raised are both #1C1C1E, so a --subtle group would disappear.
+   */
+  dialog .grouped-list,
+  .surface-raised .grouped-list {
+    background-color: var(--fill);
+  }
+
+  .grouped-list > * {
+    position: relative;
+  }
+
+  .grouped-list > * + *::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 16px;
+    right: 0;
+    height: 1px;
+    background-color: rgb(var(--border));
+    pointer-events: none;
+  }
+
+  /* Indeterminate progress bar stripe (ui/progress). */
+  .progress-indeterminate {
+    animation: progress-indeterminate 1.2s ease-in-out infinite;
+  }
+
+  /* The recording dot: the only pulsing element (opacity only). */
+  .rec-pulse {
+    animation: rec-pulse 1s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes rec-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.35;
+  }
+}
+
+@keyframes progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

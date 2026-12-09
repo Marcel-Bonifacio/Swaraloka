@@ -1,159 +1,184 @@
-"use client"
+import {
+  Children,
+  Fragment,
+  forwardRef,
+  isValidElement,
+  type HTMLAttributes,
+  type ReactElement,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from 'react';
+import { clsx } from 'clsx';
+import { ChevronDown } from 'lucide-react';
+import { fieldClasses } from './input';
 
-import * as React from "react"
-import * as SelectPrimitive from "@radix-ui/react-select"
-import { Check, ChevronDown, ChevronUp } from "lucide-react"
+/* ------------------------------------------------------------------------------------------------
+ * Select renders a native <select>. Two ways to use it:
+ *
+ * 1. NativeSelect: a styled <select> for new code.
+ *      <NativeSelect value={v} onChange={e => setV(e.target.value)}>
+ *        <option value="a">A</option>
+ *      </NativeSelect>
+ *
+ * 2. The compound API kept from the old kit (existing screens use it):
+ *      <Select value={v} onValueChange={setV} disabled={d}>
+ *        <SelectTrigger id="x" className="w-full"><SelectValue placeholder="Pick one" /></SelectTrigger>
+ *        <SelectContent>
+ *          <SelectItem value="a">A</SelectItem>
+ *          <SelectGroup><SelectLabel>Group</SelectLabel><SelectItem value="b">B</SelectItem></SelectGroup>
+ *        </SelectContent>
+ *      </Select>
+ *    Select reads its children and renders one native <select>; option labels are plain text.
+ * ----------------------------------------------------------------------------------------------*/
 
-import { cn } from "@/lib/utils"
+export interface NativeSelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'size'> {
+  /** Classes for the wrapper (width, margins). `className` goes on the <select>. */
+  wrapperClassName?: string;
+}
 
-const Select = SelectPrimitive.Root
-
-const SelectGroup = SelectPrimitive.Group
-
-const SelectValue = SelectPrimitive.Value
-
-const SelectTrigger = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Trigger>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Trigger
-    ref={ref}
-    className={cn(
-      "flex h-9 w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm ring-offset-background data-[placeholder]:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
-      className
-    )}
-    {...props}
-  >
-    {children}
-    <SelectPrimitive.Icon asChild>
-      <ChevronDown className="h-4 w-4 opacity-50" />
-    </SelectPrimitive.Icon>
-  </SelectPrimitive.Trigger>
-))
-SelectTrigger.displayName = SelectPrimitive.Trigger.displayName
-
-const SelectScrollUpButton = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.ScrollUpButton>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollUpButton>
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.ScrollUpButton
-    ref={ref}
-    className={cn(
-      "flex cursor-default items-center justify-center py-1",
-      className
-    )}
-    {...props}
-  >
-    <ChevronUp className="h-4 w-4" />
-  </SelectPrimitive.ScrollUpButton>
-))
-SelectScrollUpButton.displayName = SelectPrimitive.ScrollUpButton.displayName
-
-const SelectScrollDownButton = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.ScrollDownButton>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollDownButton>
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.ScrollDownButton
-    ref={ref}
-    className={cn(
-      "flex cursor-default items-center justify-center py-1",
-      className
-    )}
-    {...props}
-  >
-    <ChevronDown className="h-4 w-4" />
-  </SelectPrimitive.ScrollDownButton>
-))
-SelectScrollDownButton.displayName =
-  SelectPrimitive.ScrollDownButton.displayName
-
-const SelectContent = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className, children, position = "popper", ...props }, ref) => (
-  <SelectPrimitive.Portal>
-    <SelectPrimitive.Content
-      ref={ref}
-      className={cn(
-        "relative z-50 max-h-[--radix-select-content-available-height] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
-        position === "popper" &&
-          "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
-        className
-      )}
-      position={position}
-      {...props}
-    >
-      <SelectScrollUpButton />
-      <SelectPrimitive.Viewport
-        className={cn(
-          "p-1",
-          position === "popper" &&
-            "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]"
-        )}
+export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
+  { className, wrapperClassName, children, ...props },
+  ref,
+) {
+  return (
+    <span className={clsx('relative inline-flex w-full min-w-0 items-center', wrapperClassName)}>
+      <select
+        ref={ref}
+        className={clsx(fieldClasses, 'h-8 cursor-pointer appearance-none truncate py-1 pr-8', className)}
+        {...props}
       >
         {children}
-      </SelectPrimitive.Viewport>
-      <SelectScrollDownButton />
-    </SelectPrimitive.Content>
-  </SelectPrimitive.Portal>
-))
-SelectContent.displayName = SelectPrimitive.Content.displayName
-
-const SelectLabel = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Label>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Label>
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.Label
-    ref={ref}
-    className={cn("px-2 py-1.5 text-sm font-semibold", className)}
-    {...props}
-  />
-))
-SelectLabel.displayName = SelectPrimitive.Label.displayName
-
-const SelectItem = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Item
-    ref={ref}
-    className={cn(
-      "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-2 pr-8 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-      className
-    )}
-    {...props}
-  >
-    <span className="absolute right-2 flex h-3.5 w-3.5 items-center justify-center">
-      <SelectPrimitive.ItemIndicator>
-        <Check className="h-4 w-4" />
-      </SelectPrimitive.ItemIndicator>
+      </select>
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 size-3.5 text-muted" />
     </span>
-    <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-  </SelectPrimitive.Item>
-))
-SelectItem.displayName = SelectPrimitive.Item.displayName
+  );
+});
 
-const SelectSeparator = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Separator>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Separator>
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.Separator
-    ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-muted", className)}
-    {...props}
-  />
-))
-SelectSeparator.displayName = SelectPrimitive.Separator.displayName
-
-export {
-  Select,
-  SelectGroup,
-  SelectValue,
-  SelectTrigger,
-  SelectContent,
-  SelectLabel,
-  SelectItem,
-  SelectSeparator,
-  SelectScrollUpButton,
-  SelectScrollDownButton,
+/** Flatten React children to plain text (native <option> can only hold text). */
+export function textOf(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (isValidElement(node)) return textOf((node.props as { children?: ReactNode }).children);
+  return '';
 }
+
+type AnyElement = ReactElement<Record<string, unknown>>;
+
+function elements(children: ReactNode): AnyElement[] {
+  const out: AnyElement[] = [];
+  Children.forEach(children, (child) => {
+    if (!isValidElement(child)) return;
+    if (child.type === Fragment) out.push(...elements((child.props as { children?: ReactNode }).children));
+    else out.push(child as AnyElement);
+  });
+  return out;
+}
+
+export interface SelectItemProps {
+  value: string;
+  disabled?: boolean;
+  children?: ReactNode;
+  className?: string;
+}
+
+/** One option. Renders a native <option> (text only). */
+export function SelectItem({ value, disabled, children }: SelectItemProps) {
+  return (
+    <option value={value} disabled={disabled}>
+      {textOf(children)}
+    </option>
+  );
+}
+
+export function SelectLabel(_props: { children?: ReactNode; className?: string }) {
+  // Used as the <optgroup> label by SelectGroup.
+  return null;
+}
+
+export function SelectGroup({ children }: { children?: ReactNode; className?: string }) {
+  const items = elements(children);
+  const label = items.find((el) => el.type === SelectLabel);
+  const rest = items.filter((el) => el.type !== SelectLabel);
+  if (!label) return <>{rest}</>;
+  return <optgroup label={textOf(label.props.children as ReactNode)}>{rest}</optgroup>;
+}
+
+export function SelectSeparator(_props: { className?: string }) {
+  return null;
+}
+
+export interface SelectTriggerProps extends Omit<HTMLAttributes<HTMLElement>, 'size'> {
+  id?: string;
+  size?: 'sm' | 'default';
+  children?: ReactNode;
+}
+
+/** Holds the id/className/aria props for the native <select>; renders nothing by itself. */
+export function SelectTrigger(_props: SelectTriggerProps) {
+  return null;
+}
+
+export function SelectValue(_props: { placeholder?: string; children?: ReactNode }) {
+  return null;
+}
+
+export function SelectContent(_props: { children?: ReactNode; className?: string; position?: string }) {
+  return null;
+}
+
+export interface SelectProps {
+  value?: string;
+  defaultValue?: string;
+  onValueChange?: (value: string) => void;
+  disabled?: boolean;
+  required?: boolean;
+  name?: string;
+  children?: ReactNode;
+}
+
+function collectValues(nodes: ReactNode, into: Set<string>) {
+  for (const el of elements(nodes)) {
+    if (el.type === SelectItem) into.add(String(el.props.value));
+    else if (el.type === SelectGroup) collectValues(el.props.children as ReactNode, into);
+  }
+}
+
+export function Select({ value, defaultValue, onValueChange, disabled, required, name, children }: SelectProps) {
+  const parts = elements(children);
+  const trigger = parts.find((el) => el.type === SelectTrigger);
+  const content = parts.find((el) => el.type === SelectContent);
+  const triggerProps = (trigger?.props ?? {}) as SelectTriggerProps;
+  const { children: triggerChildren, className: triggerClassName, size, ...selectAttrs } = triggerProps;
+  const valueEl = elements(triggerChildren).find((el) => el.type === SelectValue);
+  const placeholder = valueEl?.props.placeholder as string | undefined;
+  const options = content?.props.children as ReactNode;
+
+  const known = new Set<string>();
+  collectValues(options, known);
+  const current = value ?? undefined;
+  // Show the placeholder (or the raw value) when the value matches no option.
+  const needsPlaceholder = current === undefined ? defaultValue === undefined : !known.has(current);
+
+  return (
+    <NativeSelect
+      {...(selectAttrs as NativeSelectProps)}
+      name={name}
+      required={required}
+      disabled={disabled}
+      value={current === undefined ? undefined : current}
+      defaultValue={current === undefined ? defaultValue ?? '' : undefined}
+      onChange={(event) => onValueChange?.(event.target.value)}
+      className={clsx(size === 'sm' && 'h-7 text-footnote', triggerClassName)}
+    >
+      {needsPlaceholder ? (
+        <option value={current ?? ''} disabled hidden>
+          {placeholder ?? current ?? ''}
+        </option>
+      ) : null}
+      {options}
+    </NativeSelect>
+  );
+}
+
+export default Select;

@@ -1,14 +1,21 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Mic, Volume2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { SettingsGroup } from '@/components/molecules/settings-section';
 import { OnboardingContainer } from '../OnboardingContainer';
+import { OnboardingReady, useOnboardingFinish } from '../OnboardingFinish';
 import { PermissionRow } from '../shared';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 
 export function PermissionsStep() {
-  const { setPermissionStatus, setPermissionsSkipped, permissions, completeOnboarding } = useOnboarding();
+  const { setPermissionStatus, setPermissionsSkipped, permissions } = useOnboarding();
+  const { finish } = useOnboardingFinish();
   const [isPending, setIsPending] = useState(false);
+  const [isFinishing, setIsFinishing] = useState(false);
+  // Presentation only: "Continue" (or "Not now") shows the done screen; its button finishes.
+  const [showReady, setShowReady] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
 
   // Check permissions - only logs current state, doesn't auto-authorize
   // Actual permission checks are done via explicit user actions (clicking Enable)
@@ -28,11 +35,13 @@ export function PermissionsStep() {
   // Request microphone permission
   const handleMicrophoneAction = async () => {
     if (permissions.microphone === 'denied') {
-      // Try to open system settings
+      // Open System Settings at the Microphone privacy pane (same pane PermissionWarning uses).
       try {
-        await invoke('open_system_settings');
+        await invoke('open_system_settings', { preferencePane: 'Privacy_Microphone' });
       } catch {
-        alert('Please enable microphone access in System Preferences > Security & Privacy > Microphone');
+        toast.error("Couldn't open System Settings.", {
+          description: 'Turn on Swaraloka in System Settings > Privacy & Security > Microphone.',
+        });
       }
       return;
     }
@@ -60,11 +69,13 @@ export function PermissionsStep() {
   // Request system audio permission
   const handleSystemAudioAction = async () => {
     if (permissions.systemAudio === 'denied') {
-      // Try to open system settings
+      // Open System Settings at the screen and system audio recording pane (same pane PermissionWarning uses).
       try {
-        await invoke('open_system_settings');
+        await invoke('open_system_settings', { preferencePane: 'Privacy_ScreenCapture' });
       } catch {
-        alert('Please enable Audio Capture in System Settings → Privacy & Security → Audio Capture');
+        toast.error("Couldn't open System Settings.", {
+          description: 'Turn on Swaraloka in System Settings > Privacy & Security > Screen & System Audio Recording.',
+        });
       }
       return;
     }
@@ -93,77 +104,85 @@ export function PermissionsStep() {
     }
   };
 
+  // completeOnboarding(), then window.location.reload().
   const handleFinish = async () => {
+    setIsFinishing(true);
+    setFinishError(null);
     try {
-      await completeOnboarding();
-      window.location.reload();
+      await finish();
     } catch (error) {
       console.error('Failed to complete onboarding:', error);
+      setFinishError("Couldn't finish setup. Try again.");
+      setIsFinishing(false);
     }
   };
 
-  const handleSkip = async () => {
+  const handleSkip = () => {
     setPermissionsSkipped(true);
-    await handleFinish();
+    setShowReady(true);
   };
 
   const allPermissionsGranted =
     permissions.microphone === 'authorized' &&
     permissions.systemAudio === 'authorized';
 
+  if (showReady) {
+    return (
+      <OnboardingReady
+        onStart={handleFinish}
+        starting={isFinishing}
+        error={finishError}
+        note={
+          allPermissionsGranted
+            ? undefined
+            : 'Recording needs microphone and system audio access. You can allow it later in System Settings.'
+        }
+      />
+    );
+  }
+
   return (
     <OnboardingContainer
-      title="Grant Permissions"
-      description="Swaraloka needs access to your microphone and system audio to record meetings"
+      title="Permissions"
+      description="Swaraloka needs two permissions to record a meeting."
       step={4}
-      hideProgress={true}
-      showNavigation={allPermissionsGranted}
-      canGoNext={allPermissionsGranted}
-    >
-      <div className="max-w-lg mx-auto space-y-6">
-        {/* Permission Rows */}
-        <div className="space-y-4">
-          {/* Microphone */}
-          <PermissionRow
-            icon={<Mic className="w-5 h-5" />}
-            title="Microphone"
-            description="Required to capture your voice during meetings"
-            status={permissions.microphone}
-            isPending={isPending}
-            onAction={handleMicrophoneAction}
-          />
-
-          {/* System Audio */}
-          <PermissionRow
-            icon={<Volume2 className="w-5 h-5" />}
-            title="System Audio"
-            description="Click Enable to grant Audio Capture permission"
-            status={permissions.systemAudio}
-            isPending={isPending}
-            onAction={handleSystemAudioAction}
-          />
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-col gap-3 pt-4">
-          <Button onClick={handleFinish} disabled={!allPermissionsGranted} className="w-full h-11">
-            Finish Setup
+      allowStepNavigation={allPermissionsGranted}
+      footer={
+        <>
+          <Button
+            size="lg"
+            className="min-w-[220px]"
+            onClick={() => setShowReady(true)}
+            disabled={!allPermissionsGranted}
+          >
+            Continue
           </Button>
 
-          <button
-            onClick={handleSkip}
-            className="text-sm text-neutral-500 hover:text-neutral-700 transition-colors"
-          >
-            I'll do this later
-          </button>
+          <Button variant="plain" size="sm" onClick={handleSkip}>
+            Not now
+          </Button>
+        </>
+      }
+    >
+      <SettingsGroup>
+        <PermissionRow
+          icon={null}
+          title="Microphone"
+          description="Your voice."
+          status={permissions.microphone}
+          isPending={isPending}
+          onAction={handleMicrophoneAction}
+        />
 
-          {!allPermissionsGranted && (
-            <p className="text-xs text-center text-muted-foreground">
-              Recording won't work without permissions. You can grant them later in settings.
-            </p>
-          )}
-        </div>
-      </div>
+        <PermissionRow
+          icon={null}
+          title="System audio"
+          description="Sound from other apps, such as the people in a call."
+          status={permissions.systemAudio}
+          isPending={isPending}
+          onAction={handleSystemAudioAction}
+        />
+      </SettingsGroup>
     </OnboardingContainer>
   );
 }

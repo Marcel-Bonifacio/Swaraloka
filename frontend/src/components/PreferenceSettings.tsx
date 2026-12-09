@@ -1,187 +1,165 @@
-"use client"
+import { useEffect, useId, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { toast } from 'sonner';
+import { Switch } from '@/components/ui/switch';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { PathText, SettingsRow, SettingsSection } from '@/components/molecules/settings-section';
+import { useConfig, type NotificationSettings } from '@/contexts/ConfigContext';
+import { usePlatform } from '@/hooks/usePlatform';
 
-import { useEffect, useState } from "react"
-import { Switch } from "./ui/switch"
-import { FolderOpen } from "lucide-react"
-import { invoke } from "@tauri-apps/api/core"
-import { useConfig, NotificationSettings } from "@/contexts/ConfigContext"
+type FolderType = 'database' | 'models' | 'recordings';
 
-export function PreferenceSettings() {
-  const {
-    notificationSettings,
-    storageLocations,
-    isLoadingPreferences,
-    loadPreferences,
-    updateNotificationSettings
-  } = useConfig();
+const OPEN_FOLDER_COMMAND: Record<FolderType, string> = {
+  database: 'open_database_folder',
+  models: 'open_models_folder',
+  recordings: 'open_recordings_folder',
+};
 
-  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean | null>(null);
-  const [isInitialLoad, setIsInitialLoad] = useState(true);
-  const [previousNotificationsEnabled, setPreviousNotificationsEnabled] = useState<boolean | null>(null);
+/** Open one of the app's data folders in the system file manager. */
+export async function openDataFolder(folderType: FolderType) {
+  try {
+    await invoke(OPEN_FOLDER_COMMAND[folderType]);
+  } catch (error) {
+    console.error(`Failed to open ${folderType} folder:`, error);
+    toast.error("Couldn't open the folder.", { description: String(error) });
+  }
+}
 
-  // Lazy load preferences on mount (only loads if not already cached)
+/** "Show in Finder" on macOS, "Show in Explorer" on Windows, "Open folder" elsewhere. */
+export function useShowFolderLabel(): string {
+  const platform = usePlatform();
+  if (platform === 'macos') return 'Show in Finder';
+  if (platform === 'windows') return 'Show in Explorer';
+  return 'Open folder';
+}
+
+export function OpenFolderButton({ onClick, label }: { onClick: () => void; label?: string }) {
+  const platformLabel = useShowFolderLabel();
+  return (
+    <Button variant="secondary" size="sm" type="button" onClick={onClick}>
+      {label ?? platformLabel}
+    </Button>
+  );
+}
+
+/** General > Notifications: the native start/stop notifications. */
+export function NotificationPreferences() {
+  const { notificationSettings, isLoadingPreferences, loadPreferences, updateNotificationSettings } = useConfig();
+  const switchId = useId();
+  // Local value used while settings are unavailable, or while a change is being saved.
+  const [localValue, setLocalValue] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Lazy load preferences (only loads if not already cached).
   useEffect(() => {
     loadPreferences();
   }, [loadPreferences]);
 
-  // Update notificationsEnabled when notificationSettings are loaded from global state
-  useEffect(() => {
-    if (notificationSettings) {
-      // Notification enabled means both started and stopped notifications are enabled
-      const enabled =
-        notificationSettings.notification_preferences.show_recording_started &&
-        notificationSettings.notification_preferences.show_recording_stopped;
-      setNotificationsEnabled(enabled);
-      if (isInitialLoad) {
-        setPreviousNotificationsEnabled(enabled);
-        setIsInitialLoad(false);
-      }
-    } else if (!isLoadingPreferences) {
-      // If not loading and no settings, use default
-      setNotificationsEnabled(true);
-      if (isInitialLoad) {
-        setPreviousNotificationsEnabled(true);
-        setIsInitialLoad(false);
-      }
-    }
-  }, [notificationSettings, isLoadingPreferences, isInitialLoad])
+  const prefs = notificationSettings?.notification_preferences;
+  const savedValue = prefs ? prefs.show_recording_started && prefs.show_recording_stopped : null;
+  const enabled = localValue ?? savedValue ?? true;
 
-  useEffect(() => {
-    // Skip update on initial load or if value hasn't actually changed
-    if (isInitialLoad || notificationsEnabled === null || notificationsEnabled === previousNotificationsEnabled) return;
-    if (!notificationSettings) return;
+  const handleToggle = async (next: boolean) => {
+    setLocalValue(next);
+    // Without loaded settings there is nothing to save; the switch only changes locally.
+    if (!notificationSettings?.notification_preferences) return;
 
-    const handleUpdateNotificationSettings = async () => {
-      console.log("Updating notification settings to:", notificationsEnabled);
-
-      try {
-        // Update the notification preferences
-        const updatedSettings: NotificationSettings = {
-          ...notificationSettings,
-          notification_preferences: {
-            ...notificationSettings.notification_preferences,
-            show_recording_started: notificationsEnabled,
-            show_recording_stopped: notificationsEnabled,
-          }
-        };
-
-        console.log("Calling updateNotificationSettings with:", updatedSettings);
-        await updateNotificationSettings(updatedSettings);
-        setPreviousNotificationsEnabled(notificationsEnabled);
-        console.log("Successfully updated notification settings to:", notificationsEnabled);
-
-      } catch (error) {
-        console.error('Failed to update notification settings:', error);
-      }
+    const updatedSettings: NotificationSettings = {
+      ...notificationSettings,
+      notification_preferences: {
+        ...notificationSettings.notification_preferences,
+        show_recording_started: next,
+        show_recording_stopped: next,
+      },
     };
-
-    handleUpdateNotificationSettings();
-  }, [notificationsEnabled, notificationSettings, isInitialLoad, previousNotificationsEnabled, updateNotificationSettings])
-
-  const handleOpenFolder = async (folderType: 'database' | 'models' | 'recordings') => {
+    setSaving(true);
     try {
-      switch (folderType) {
-        case 'database':
-          await invoke('open_database_folder');
-          break;
-        case 'models':
-          await invoke('open_models_folder');
-          break;
-        case 'recordings':
-          await invoke('open_recordings_folder');
-          break;
-      }
+      await updateNotificationSettings(updatedSettings);
+      setLocalValue(null);
     } catch (error) {
-      console.error(`Failed to open ${folderType} folder:`, error);
+      console.error('Failed to update notification settings:', error);
+      setLocalValue(null);
+      toast.error("Couldn't save the notification setting.", { description: String(error) });
+    } finally {
+      setSaving(false);
     }
   };
 
-  // Show loading only if we're actually loading and don't have cached data
-  if (isLoadingPreferences && !notificationSettings && !storageLocations) {
-    return <div className="max-w-2xl mx-auto p-6">Loading Preferences...</div>
-  }
-
-  // Show loading if notificationsEnabled hasn't been determined yet
-  if (notificationsEnabled === null && !isLoadingPreferences) {
-    return <div className="max-w-2xl mx-auto p-6">Loading Preferences...</div>
-  }
-
-  // Ensure we have a boolean value for the Switch component
-  const notificationsEnabledValue = notificationsEnabled ?? false;
+  const loading = isLoadingPreferences && !notificationSettings;
 
   return (
-    <div className="space-y-6">
-      {/* Notifications Section */}
-      <div className="bg-white rounded-lg border border-gray-200 p-6 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">Notifications</h3>
-            <p className="text-sm text-gray-600">Enable or disable notifications of start and end of meeting</p>
-          </div>
-          <Switch checked={notificationsEnabledValue} onCheckedChange={setNotificationsEnabled} />
-        </div>
-      </div>
+    <SettingsSection title="Notifications">
+      <SettingsRow
+        htmlFor={switchId}
+        title="Recording notifications"
+        description="Show a notification when a recording starts or stops."
+        control={
+          loading ? (
+            <Spinner size={16} label="Loading" />
+          ) : (
+            <Switch id={switchId} checked={enabled} onCheckedChange={handleToggle} disabled={saving} />
+          )
+        }
+      />
+    </SettingsSection>
+  );
+}
 
-      {/* Data Storage Locations Section */}
-      <div className="bg-white rounded-lg border border-gray-200 p-6 shadow-sm">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Data Storage Locations</h3>
-        <p className="text-sm text-gray-600 mb-6">
-          View and access where Swaraloka stores your data
-        </p>
+/** Storage: where recordings, the database and models live, each with a Show in Finder button. */
+export function StorageLocationsSettings() {
+  const { storageLocations, loadPreferences } = useConfig();
 
-        <div className="space-y-4">
-          {/* Database Location */}
-          {/* <div className="p-4 border rounded-lg bg-gray-50">
-            <div className="font-medium mb-2">Database</div>
-            <div className="text-sm text-gray-600 mb-3 break-all font-mono text-xs">
-              {storageLocations?.database || 'Loading...'}
-            </div>
-            <button
-              onClick={() => handleOpenFolder('database')}
-              className="flex items-center gap-2 px-3 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-100 transition-colors"
-            >
-              <FolderOpen className="w-4 h-4" />
-              Open Folder
-            </button>
-          </div> */}
+  useEffect(() => {
+    loadPreferences();
+  }, [loadPreferences]);
 
-          {/* Models Location */}
-          {/* <div className="p-4 border rounded-lg bg-gray-50">
-            <div className="font-medium mb-2">Whisper Models</div>
-            <div className="text-sm text-gray-600 mb-3 break-all font-mono text-xs">
-              {storageLocations?.models || 'Loading...'}
-            </div>
-            <button
-              onClick={() => handleOpenFolder('models')}
-              className="flex items-center gap-2 px-3 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-100 transition-colors"
-            >
-              <FolderOpen className="w-4 h-4" />
-              Open Folder
-            </button>
-          </div> */}
+  const rows: { type: FolderType; title: string; description: string; path?: string }[] = [
+    {
+      type: 'recordings',
+      title: 'Recordings',
+      description: 'Audio files saved when a recording stops.',
+      path: storageLocations?.recordings,
+    },
+    {
+      type: 'database',
+      title: 'Database',
+      description: 'Meetings, transcripts and summaries.',
+      path: storageLocations?.database,
+    },
+    {
+      type: 'models',
+      title: 'Models',
+      description: 'Downloaded Whisper models.',
+      path: storageLocations?.models,
+    },
+  ];
 
-          {/* Recordings Location */}
-          <div className="p-4 border rounded-lg bg-gray-50">
-            <div className="font-medium mb-2">Meeting Recordings</div>
-            <div className="text-sm text-gray-600 mb-3 break-all font-mono text-xs">
-              {storageLocations?.recordings || 'Loading...'}
-            </div>
-            <button
-              onClick={() => handleOpenFolder('recordings')}
-              className="flex items-center gap-2 px-3 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-100 transition-colors"
-            >
-              <FolderOpen className="w-4 h-4" />
-              Open Folder
-            </button>
-          </div>
-        </div>
+  return (
+    <SettingsSection
+      title="Locations"
+      description="Everything stays on this computer. The database and models share the app data folder."
+    >
+      {rows.map((row) => (
+        <SettingsRow
+          key={row.type}
+          title={row.title}
+          description={row.description}
+          control={<OpenFolderButton onClick={() => void openDataFolder(row.type)} />}
+        >
+          <PathText path={row.path} />
+        </SettingsRow>
+      ))}
+    </SettingsSection>
+  );
+}
 
-        <div className="mt-4 p-3 bg-blue-50 rounded-md">
-          <p className="text-xs text-blue-800">
-            <strong>Note:</strong> Database and models are stored together in your application data directory for unified management.
-          </p>
-        </div>
-      </div>
+/** Notifications and storage locations together (used by the legacy Preferences dialog). */
+export function PreferenceSettings() {
+  return (
+    <div className="flex flex-col gap-8">
+      <NotificationPreferences />
+      <StorageLocationsSettings />
     </div>
-  )
+  );
 }

@@ -1,6 +1,6 @@
 # Swaraloka - Frontend
 
-A modern desktop application for recording, transcribing, and analyzing meetings with AI assistance. Built with Next.js and Tauri for a native desktop experience.
+The Swaraloka desktop app: a React single-page app built with Vite, running inside a Tauri 2 shell with a Rust core.
 
 ## Features
 
@@ -13,13 +13,13 @@ A modern desktop application for recording, transcribing, and analyzing meetings
 ## Prerequisites
 
 ### For macOS:
-- Node.js (v18 or later)
+- Node.js 20.19 or later (or 22.12 or later)
 - Rust (latest stable)
 - pnpm (v9.15.9)
 - Full [Xcode](https://apps.apple.com/app/xcode/id497799835), selected with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` (the Command Line Tools alone are not enough: the `cidre` dependency's build script runs `xcodebuild`)
 
 ### For Windows:
-- Node.js (v18 or later)
+- Node.js 20.19 or later (or 22.12 or later)
 - Rust (latest stable)
 - pnpm (v9.15.9)
 - Visual Studio Build Tools with C++ development tools
@@ -30,7 +30,7 @@ A modern desktop application for recording, transcribing, and analyzing meetings
 
 ```
 /frontend
-├── src/                   # Next.js frontend code
+├── src/                   # React UI (Vite)
 ├── src-tauri/             # Rust backend for Tauri
 ├── public/                # Static assets
 └── package.json           # Project dependencies
@@ -63,8 +63,8 @@ Use `pnpm install --frozen-lockfile` to install the committed dependency set. Wh
 
 2. Clone the repository and navigate to the frontend directory:
    ```bash
-   git clone https://github.com/Marcel-Bonifacio/swaraloka
-   cd swaraloka/frontend
+   git clone https://github.com/Marcel-Bonifacio/Swaraloka
+   cd Swaraloka/frontend
    ```
   
 
@@ -76,15 +76,15 @@ Use `pnpm install --frozen-lockfile` to install the committed dependency set. Wh
 ### For Windows:
 
 1. Install prerequisites:
-   - Install [Node.js](https://nodejs.org/) (v18 or later)
+   - Install [Node.js](https://nodejs.org/) (20.19 or later, or 22.12 or later)
    - Install [Rust](https://www.rust-lang.org/tools/install)
    - Install pnpm: `npm install -g pnpm@9.15.9`
    - Install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with C++ development tools
 
 2. Clone the repository and navigate to the frontend directory:
    ```cmd
-   git clone https://github.com/Marcel-Bonifacio/swaraloka
-   cd swaraloka/frontend
+   git clone https://github.com/Marcel-Bonifacio/Swaraloka
+   cd Swaraloka/frontend
    ```
 
 3. Install dependencies:
@@ -141,10 +141,10 @@ For build and acceleration details, see:
 
 ## Development
 
-### Frontend (Next.js)
-- The frontend is built with Next.js and Tailwind CSS
+### Frontend (Vite)
+- The UI is a React app built with Vite and Tailwind CSS
 - Source code is in the `src/` directory
-- To run only the frontend: `pnpm run dev`
+- To run only the UI in a browser against sample data: `pnpm run dev:mock` (no native commands, audio or permissions)
 
 ### Backend (Tauri)
 - The Rust backend is in the `src-tauri/` directory

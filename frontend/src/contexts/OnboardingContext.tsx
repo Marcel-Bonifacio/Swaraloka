@@ -1,5 +1,3 @@
-'use client';
-
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -8,6 +6,7 @@ import { resolveOnboardingSummaryModelStatus } from '@/lib/onboarding-summary-mo
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 
 const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
+const PARAKEET_DOWNLOAD_KEY = `parakeet:${PARAKEET_MODEL}`;
 
 interface OnboardingStatus {
   version: string;
@@ -108,6 +107,17 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
   const saveTimeoutRef = useRef<NodeJS.Timeout>();
 
+  // Downloads requested from onboarding that have not finished yet. The download step can be
+  // left and shown again; this keeps it from asking for a second copy of a running download,
+  // which the native side rejects with an error event.
+  const activeDownloadsRef = useRef(new Set<string>());
+  const trackDownload = (key: string, request: () => Promise<unknown>) => {
+    activeDownloadsRef.current.add(key);
+    return request().finally(() => {
+      activeDownloadsRef.current.delete(key);
+    });
+  };
+
   const initializeSummaryModelSelection = async (preferredModel = selectedSummaryModel) => {
     try {
       const recommendedModel = await invoke<string>('builtin_ai_get_recommended_model');
@@ -137,8 +147,10 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   };
 
   const requestSummaryModelDownload = (modelName: string) => {
+    const key = `summary:${modelName}`;
+    if (activeDownloadsRef.current.has(key)) return;
     console.log('[OnboardingContext] Starting Summary Model download');
-    invoke('builtin_ai_download_model', { modelName })
+    trackDownload(key, () => invoke('builtin_ai_download_model', { modelName }))
       .catch(err => {
         if (String(err).includes('Download already in progress')) {
           return;
@@ -524,7 +536,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     });
 
     try {
-      const shouldStartParakeet = includeParakeet && !parakeetDownloaded;
+      const shouldStartParakeet =
+        includeParakeet && !parakeetDownloaded && !activeDownloadsRef.current.has(PARAKEET_DOWNLOAD_KEY);
       const shouldStartSummary = includeSummary && !summaryModelDownloaded && !!summaryModel;
 
       if (!shouldStartParakeet && !shouldStartSummary) {
@@ -539,8 +552,9 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       // Start Parakeet download first (speech recognition - always required)
       if (shouldStartParakeet) {
         console.log('[OnboardingContext] Starting Parakeet download');
-        invoke('parakeet_download_model', { modelName: PARAKEET_MODEL })
-          .catch(err => console.error('[OnboardingContext] Parakeet download failed:', err));
+        trackDownload(PARAKEET_DOWNLOAD_KEY, () =>
+          invoke('parakeet_download_model', { modelName: PARAKEET_MODEL })
+        ).catch(err => console.error('[OnboardingContext] Parakeet download failed:', err));
       }
 
       // Start selected Summary Model download immediately so completion cannot race the request.
@@ -573,9 +587,12 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   };
 
   const retryParakeetDownload = async () => {
+    if (activeDownloadsRef.current.has(PARAKEET_DOWNLOAD_KEY)) return;
     console.log('[OnboardingContext] Retrying Parakeet download');
     try {
-      await invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL });
+      await trackDownload(PARAKEET_DOWNLOAD_KEY, () =>
+        invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL })
+      );
     } catch (error) {
       console.error('[OnboardingContext] Retry failed:', error);
       throw error;

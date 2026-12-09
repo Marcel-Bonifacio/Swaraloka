@@ -14,6 +14,14 @@ describe('empty summary state', () => {
 
     expect(html).toContain('role="alert"');
     expect(html).toContain('Summary request failed');
-    expect(html).toContain('Retry summary');
+    expect(html).toContain('Try again');
+  });
+
+  test('offers to create a summary when nothing failed', () => {
+    const html = renderToStaticMarkup(<EmptyStateSummary hasModel onGenerate={() => {}} />);
+
+    expect(html).toContain('No summary yet');
+    expect(html).toContain('Create summary');
+    expect(html).not.toContain('role="alert"');
   });
 });

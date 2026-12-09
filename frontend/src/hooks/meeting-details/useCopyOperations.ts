@@ -1,16 +1,17 @@
 import { useCallback, RefObject } from 'react';
-import { MeetingSummary, Transcript } from '@/types';
-import { BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummaryView';
+import type { MeetingSummary, Transcript } from '@/types';
+import type { SummaryViewRef } from '@/components/AISummary/SummaryView';
 import { toast } from 'sonner';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { summaryToMarkdown } from '@/lib/summary-markdown';
 
 interface UseCopyOperationsProps {
   meeting: any;
   transcripts: Transcript[];
   meetingTitle: string;
   aiSummary: MeetingSummary | null;
-  blockNoteSummaryRef: RefObject<BlockNoteSummaryViewRef>;
+  summaryRef: RefObject<SummaryViewRef>;
 }
 
 export function useCopyOperations({
@@ -18,7 +19,7 @@ export function useCopyOperations({
   transcripts,
   meetingTitle,
   aiSummary,
-  blockNoteSummaryRef,
+  summaryRef,
 }: UseCopyOperationsProps) {
 
   // Helper function to fetch ALL transcripts for copying (not just paginated data)
@@ -51,7 +52,7 @@ export function useCopyOperations({
       return allData.transcripts;
     } catch (error) {
       console.error('❌ Error fetching all transcripts:', error);
-      toast.error('Failed to fetch transcripts for copying');
+      toast.error("Couldn't load the transcript.");
       return [];
     }
   }, []);
@@ -63,7 +64,7 @@ export function useCopyOperations({
     const allTranscripts = await fetchAllTranscripts(meeting.id);
 
     if (!allTranscripts.length) {
-      const error_msg = 'No transcripts available to copy';
+      const error_msg = "There's no transcript to copy.";
       console.log(error_msg);
       toast.error(error_msg);
       return;
@@ -83,75 +84,50 @@ export function useCopyOperations({
       return `[${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}]`;
     };
 
-    const header = `# Transcript of the Meeting: ${meeting.id} - ${meetingTitle ?? meeting.title}\n\n`;
-    const date = `## Date: ${new Date(meeting.created_at).toLocaleDateString()}\n\n`;
+    const header = `# ${meetingTitle ?? meeting.title}\n\n`;
+    const date = `${new Date(meeting.created_at).toLocaleDateString()}\n\n`;
     const fullTranscript = allTranscripts
       .map(t => `${formatTime(t.audio_start_time, t.timestamp)} ${t.text}  `)
       .join('\n');
 
-    await navigator.clipboard.writeText(header + date + fullTranscript);
-    toast.success("Transcript copied to clipboard");
+    try {
+      await navigator.clipboard.writeText(header + date + fullTranscript);
+      toast.success('Transcript copied.');
+    } catch (error) {
+      console.error('Failed to copy transcript:', error);
+      toast.error("Couldn't copy the transcript.");
+    }
   }, [meeting, meetingTitle, fetchAllTranscripts]);
 
   // Copy summary to clipboard
   const handleCopySummary = useCallback(async () => {
     if (!hasVisibleSummaryContent(aiSummary)) {
-      toast.error('No summary content available to copy');
+      toast.error("There's no summary to copy.");
       return;
     }
     try {
       let summaryMarkdown = '';
 
-      console.log('🔍 Copy Summary - Starting...');
-
-      // Try to get markdown from BlockNote editor first
-      if (blockNoteSummaryRef.current?.getMarkdown) {
-        console.log('📝 Trying to get markdown from ref...');
-        summaryMarkdown = await blockNoteSummaryRef.current.getMarkdown();
-        console.log('📝 Got markdown from ref, length:', summaryMarkdown.length);
+      // The summary view returns the markdown being shown or edited (unsaved edits included).
+      if (summaryRef.current?.getMarkdown) {
+        summaryMarkdown = await summaryRef.current.getMarkdown();
       }
 
-      // Fallback: Check if aiSummary has markdown property
-      if (!summaryMarkdown && aiSummary && typeof aiSummary.markdown === 'string') {
-        console.log('📝 Using markdown from aiSummary');
-        summaryMarkdown = aiSummary.markdown;
-        console.log('📝 Markdown from aiSummary, length:', summaryMarkdown.length);
-      }
-
-      // Fallback: Check for legacy format
-      if (!summaryMarkdown && aiSummary) {
-        console.log('📝 Converting legacy format to markdown');
-        const sections = Object.entries(aiSummary)
-          .filter(([key]) => {
-            // Skip non-section keys
-            return key !== 'markdown' && key !== 'summary_json' && key !== '_section_order' && key !== 'MeetingName';
-          })
-          .map(([, section]) => {
-            if (section && typeof section === 'object' && 'title' in section && 'blocks' in section) {
-              const sectionTitle = `## ${section.title}\n\n`;
-              const sectionContent = section.blocks
-                .map((block: any) => `- ${block.content}`)
-                .join('\n');
-              return sectionTitle + sectionContent;
-            }
-            return '';
-          })
-          .filter(s => s.trim())
-          .join('\n\n');
-        summaryMarkdown = sections;
-        console.log('📝 Converted legacy format, length:', summaryMarkdown.length);
+      // Fallback: convert the stored summary (markdown, BlockNote JSON or legacy sections).
+      if (!summaryMarkdown.trim() && aiSummary) {
+        summaryMarkdown = summaryToMarkdown(aiSummary);
       }
 
       // If still no summary content, show message
       if (!summaryMarkdown.trim()) {
-        console.error('❌ No summary content available to copy');
-        toast.error('No summary content available to copy');
+        console.error('No summary content available to copy');
+        toast.error("There's no summary to copy.");
         return;
       }
 
       // Build metadata header
-      const header = `# Meeting Summary: ${meetingTitle}\n\n`;
-      const metadata = `**Meeting ID:** ${meeting.id}\n**Date:** ${new Date(meeting.created_at).toLocaleDateString('en-US', {
+      const header = `# ${meetingTitle}\n\n`;
+      const metadata = `**Date:** ${new Date(meeting.created_at).toLocaleDateString('en-US', {
         year: 'numeric',
         month: 'long',
         day: 'numeric',
@@ -169,12 +145,12 @@ export function useCopyOperations({
       await navigator.clipboard.writeText(fullMarkdown);
 
       console.log('✅ Successfully copied to clipboard!');
-      toast.success("Summary copied to clipboard");
+      toast.success('Summary copied.');
     } catch (error) {
-      console.error('❌ Failed to copy summary:', error);
-      toast.error("Failed to copy summary");
+      console.error('Failed to copy summary:', error);
+      toast.error("Couldn't copy the summary.");
     }
-  }, [aiSummary, meetingTitle, meeting, blockNoteSummaryRef]);
+  }, [aiSummary, meetingTitle, meeting, summaryRef]);
 
   return {
     handleCopyTranscript,

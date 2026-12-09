@@ -1,9 +1,9 @@
-'use client';
-
-import React, { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
-import { X, Download, Check, Loader2, ArrowBigDownDash } from 'lucide-react';
+import { clsx } from 'clsx';
+import { X } from 'lucide-react';
+import { Progress } from '@/components/ui/progress';
 import { getDownloadTotalMb } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 
@@ -19,7 +19,7 @@ interface DownloadProgress {
   error?: string;
 }
 
-// Categorize error messages for better user experience
+// Turn a raw download error into one short sentence for the toast.
 function categorizeError(error: string): string {
   const lowerError = error.toLowerCase();
 
@@ -27,28 +27,28 @@ function categorizeError(error: string): string {
     lowerError.includes('connection') ||
     lowerError.includes('timeout') ||
     lowerError.includes('failed to start download')) {
-    return 'Network error - Check your internet connection';
+    return 'Check your internet connection and try again.';
   }
 
   if (lowerError.includes('status:') || lowerError.includes('http')) {
-    return 'Server error - Download temporarily unavailable';
+    return "The download server isn't responding. Try again later.";
   }
 
   if (lowerError.includes('disk') ||
     lowerError.includes('write') ||
     lowerError.includes('file')) {
-    return 'Storage error - Check available disk space';
+    return "Check that there's enough free disk space.";
   }
 
   if (lowerError.includes('invalid') || lowerError.includes('validation')) {
-    return 'File validation failed - Please retry download';
+    return "The downloaded file didn't pass its check. Try again.";
   }
 
   // Fallback to original error
   return error;
 }
 
-// Custom toast component for download progress
+// Toast content for a model download: one plain line with the name and percentage, and a thin bar.
 function DownloadToastContent({
   download,
   onDismiss,
@@ -59,66 +59,52 @@ function DownloadToastContent({
   const isComplete = download.status === 'completed';
   const hasError = download.status === 'error';
   const isCancelled = download.status === 'cancelled';
+  const isDownloading = !isComplete && !hasError && !isCancelled;
   const unitLabel = download.unitLabel ?? 'MB';
+  const percent = Math.round(download.progress);
+
+  const line = hasError
+    ? `Couldn't download ${download.displayName}.`
+    : isComplete
+      ? `${download.displayName} downloaded.`
+      : isCancelled
+        ? `Download of ${download.displayName} cancelled.`
+        : `Downloading ${download.displayName}…`;
 
   return (
-    <div className="flex items-center gap-3 w-full max-w-sm bg-white rounded-lg shadow-lg border border-gray-200 p-3 relative">
-
-      {/* Icon */}
-      <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${isComplete ? 'bg-green-100' : hasError ? 'bg-red-100' : isCancelled ? 'bg-gray-100' : 'bg-gray-100'
-        }`}>
-        {isComplete ? (
-          <Check className="w-4 h-4 text-green-600" />
-        ) : hasError ? (
-          <X className="w-4 h-4 text-red-600" />
-        ) : isCancelled ? (
-          <X className="w-4 h-4 text-gray-600" />
-        ) : (
-          <ArrowBigDownDash className="size-5 text-gray-600 " />
-        )}
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between gap-2 mb-1">
-          <p className="text-sm font-medium text-gray-900 truncate">
-            {download.displayName}
-          </p>
+    <div className="relative w-[356px] max-w-full surface-raised rounded-card px-4 py-3 pr-10 text-body text-ink">
+      <div role="status" aria-live="polite">
+        <div className="flex items-baseline justify-between gap-3">
+          <p className={clsx('min-w-0 truncate font-medium', hasError ? 'text-rec' : 'text-ink')}>{line}</p>
+          {isDownloading ? <span className="shrink-0 tabular-nums text-muted">{percent}%</span> : null}
         </div>
 
-        {hasError ? (
-          <p className="text-xs text-red-600">{download.error || 'Download failed'}</p>
-        ) : isComplete ? (
-          <p className="text-xs text-green-600">Download complete</p>
-        ) : isCancelled ? (
-          <p className="text-xs text-gray-600">Download cancelled</p>
-        ) : (
-          <>
-            {/* Progress bar */}
-            <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden mb-1.5">
-              <div
-                className="h-full bg-gray-900 rounded-full transition-all duration-300"
-                style={{ width: `${download.progress}%` }}
-              />
-            </div>
+        {hasError && download.error ? <p className="mt-0.5 text-small text-muted">{download.error}</p> : null}
 
-            {/* Progress text */}
-            <div className="flex items-center justify-between text-xs text-gray-500">
-              <span>
-                {download.downloadedMb.toFixed(1)} / {download.totalMb.toFixed(1)} {unitLabel}
-              </span>
-              <span className="flex items-center gap-1">
-                {download.speedMbps > 0 && (
-                  <span>{download.speedMbps.toFixed(1)} {unitLabel}/s</span>
-                )}
-                <span className="text-gray-900 font-medium">
-                  {Math.round(download.progress)}%
-                </span>
-              </span>
-            </div>
+        {isDownloading ? (
+          <>
+            <Progress value={download.progress} label={`Downloading ${download.displayName}`} className="mt-2" />
+            {download.totalMb > 0 ? (
+              <p className="mt-1.5 text-small tabular-nums text-muted">
+                {download.downloadedMb.toFixed(1)} of {download.totalMb.toFixed(1)} {unitLabel}
+                {download.speedMbps > 0 ? ` · ${download.speedMbps.toFixed(1)} ${unitLabel}/s` : null}
+              </p>
+            ) : null}
           </>
-        )}
+        ) : null}
       </div>
+
+      {onDismiss ? (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Hide download progress"
+          title="Hide"
+          className="absolute right-2 top-2.5 inline-flex size-6 items-center justify-center rounded-control text-muted transition-colors duration-150 ease-out hover:bg-fill hover:text-ink"
+        >
+          <X aria-hidden="true" className="size-3.5" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -181,14 +167,14 @@ export function useDownloadProgressToast() {
     };
 
     toast.custom(
-      (t) => (
+      () => (
         <DownloadToastContent
           download={download}
           onDismiss={dismissToast}
         />
       ),
       {
-        position: 'top-right',
+        position: 'bottom-right',
         id: toastId,
         duration: getDuration(),
       }
@@ -228,7 +214,7 @@ export function useDownloadProgressToast() {
         const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
         const downloadData: DownloadProgress = {
           modelName,
-          displayName: 'Transcription Model (Parakeet)',
+          displayName: 'Parakeet model',
           progress,
           downloadedMb: downloaded_mb ?? 0,
           totalMb: total_mb ?? 670,
@@ -253,7 +239,7 @@ export function useDownloadProgressToast() {
         const { modelName } = event.payload;
         const downloadData: DownloadProgress = {
           modelName,
-          displayName: 'Transcription Model (Parakeet)',
+          displayName: 'Parakeet model',
           progress: 100,
           downloadedMb: 670,
           totalMb: 670,
@@ -272,7 +258,7 @@ export function useDownloadProgressToast() {
         const { modelName, error } = event.payload;
         const downloadData: DownloadProgress = {
           modelName,
-          displayName: 'Transcription Model (Parakeet)',
+          displayName: 'Parakeet model',
           progress: 0,
           downloadedMb: 0,
           totalMb: 670,
@@ -293,7 +279,7 @@ export function useDownloadProgressToast() {
     };
   }, [updateDownload, cleanupDownload]);
 
-  // Listen to Built-in AI summary model download events
+  // Listen to built-in summary model download events
   useEffect(() => {
     const unlisten = listen<{
       model: string;
@@ -305,15 +291,18 @@ export function useDownloadProgressToast() {
       error?: string;
     }>('builtin-ai-download-progress', (event) => {
       const { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
+      // A second request for a model that is already downloading is rejected; the first download
+      // keeps running and reports its own progress, so this is not a failure to show.
+      if (status === 'error' && /already in progress/i.test(error ?? '')) return;
 
       const downloadData: DownloadProgress = {
         modelName: model,
-        displayName: `Summary Model (${model})`,
+        displayName: model,
         progress: progress ?? 0,
         downloadedMb: downloaded_mb ?? 0,
         totalMb: getDownloadTotalMb(total_mb, model),
         speedMbps: speed_mbps ?? 0,
-        unitLabel: 'MiB',
+        unitLabel: 'MB',
         status: status === 'completed' || progress >= 100
           ? 'completed'
           : status === 'cancelled'
@@ -321,7 +310,7 @@ export function useDownloadProgressToast() {
             : status === 'error'
               ? 'error'
               : 'downloading',
-        error: status === 'error' ? categorizeError(error || 'Download failed') : undefined,
+        error: status === 'error' ? categorizeError(error || '') || undefined : undefined,
       };
 
       updateDownload(model, downloadData);

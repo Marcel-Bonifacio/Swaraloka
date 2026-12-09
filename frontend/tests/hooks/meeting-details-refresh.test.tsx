@@ -6,18 +6,18 @@ import type { SummaryProcessResponse } from '../../src/types';
 const originalCore = { ...await import('@tauri-apps/api/core') };
 const originalPreferences = { ...await import('../../src/lib/summary-language-preferences') };
 const originalToast = { ...await import('sonner') };
-const originalNavigation = { ...await import('next/navigation') };
+const originalNavigation = { ...await import('../../src/lib/navigation') };
 const originalConfig = { ...await import('../../src/contexts/ConfigContext') };
 afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
   mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
   mock.module('sonner', () => originalToast);
-  mock.module('next/navigation', () => originalNavigation);
+  mock.module('../../src/lib/navigation', () => originalNavigation);
   mock.module('../../src/contexts/ConfigContext', () => originalConfig);
 });
 
 let selectedMeeting = 'meeting-a';
-mock.module('next/navigation', () => ({
+mock.module('../../src/lib/navigation', () => ({
   usePathname: () => '/meeting-details', useRouter: () => ({}),
   useSearchParams: () => new URLSearchParams({ id: selectedMeeting }),
 }));
@@ -47,13 +47,15 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
-const { SidebarProvider } = await import('../../src/components/Sidebar/SidebarProvider');
+const { SidebarProvider, useSidebar } = await import('../../src/components/Sidebar/SidebarProvider');
 const { useSummaryGeneration } = await import('../../src/hooks/meeting-details/useSummaryGeneration');
 const { useMeetingData } = await import('../../src/hooks/meeting-details/useMeetingData');
 
 // Use a lightweight content view around the actual route, transcript loader, state hooks and polling provider.
 let summaryState: ReturnType<typeof useSummaryGeneration>;
 let refresh: () => Promise<void>;
+let loadMore: () => Promise<void>;
+let sidebar: ReturnType<typeof useSidebar>;
 let mounts = 0;
 function SummaryView(props: any) {
   const data = useMeetingData(props);
@@ -63,6 +65,8 @@ function SummaryView(props: any) {
     selectedTemplate: 'daily_standup', setAiSummary: data.setAiSummary, updateMeetingTitle: data.updateMeetingTitle,
   });
   refresh = props.onRefetchTranscripts;
+  loadMore = props.onLoadMore;
+  sidebar = useSidebar();
   useEffect(() => { mounts += 1; }, []);
   return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
 }
@@ -170,5 +174,18 @@ describe('meeting route transcript refresh', () => {
     await act(async () => { await summaryState.handleStopGeneration(); });
     expect(invoke.mock.calls.find(([command]) => command === 'api_cancel_summary')?.[1]?.processId).toBe('attempt-b');
     expect(timers.size).toBe(0);
+  });
+
+  test('a rename survives loading more transcript pages', async () => {
+    readTranscripts = async () => ({ ...transcriptPage, total_count: 2, has_more: true });
+    await show();
+    expect(sidebar.currentMeeting?.title).toBe('meeting-a');
+    await act(async () => { sidebar.setCurrentMeeting({ id: 'meeting-a', title: 'Renamed' }); });
+    readTranscripts = async () => ({
+      transcripts: [{ id: 'transcript-2', text: 'More', timestamp: '00:10' }], total_count: 2, has_more: false,
+    });
+    await act(async () => { await loadMore(); });
+    expect(invoke.mock.calls.filter(([command]) => command === 'api_get_meeting_transcripts')).toHaveLength(2);
+    expect(sidebar.currentMeeting?.title).toBe('Renamed');
   });
 });

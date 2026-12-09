@@ -1,28 +1,30 @@
-import { ModelConfig } from "@/components/ModelSettingsModal";
-import { PreferenceSettings } from "@/components/PreferenceSettings";
-import { DeviceSelection } from "@/components/DeviceSelection";
-import { cachedDeviceLabel } from "@/lib/audioDevices";
-import { LanguageSelection } from "@/components/LanguageSelection";
-import { TranscriptSettings } from "@/components/TranscriptSettings";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { toast } from "sonner";
-import { useConfig } from "@/contexts/ConfigContext";
-import { useRecordingState } from "@/contexts/RecordingStateContext";
+import { useId } from 'react';
+import { Check } from 'lucide-react';
+import type { ModelConfig } from '@/components/ModelSettingsModal';
+import { PreferenceSettings } from '@/components/PreferenceSettings';
+import { DeviceSelection } from '@/components/DeviceSelection';
+import { TranscriptSettings } from '@/components/TranscriptSettings';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { NativeSelect } from '@/components/ui/select';
+import { Field } from '@/components/ui/field';
+import { saveDevicePreferences, type DeviceChoice } from '@/lib/devicePreferences';
+import { toast } from 'sonner';
+import { useConfig } from '@/contexts/ConfigContext';
+import { useRecordingState } from '@/contexts/RecordingStateContext';
 
-type modalType = "modelSettings" | "deviceSettings" | "languageSettings" | "modelSelector" | "errorAlert" | "chunkDropWarning";
+type modalType = 'modelSettings' | 'deviceSettings' | 'modelSelector' | 'errorAlert' | 'chunkDropWarning';
 
 /**
- * SettingsModals Component
- *
- * All settings modals consolidated into a single component.
- * Uses ConfigContext and RecordingStateContext internally - no prop drilling needed!
+ * The Home screen's settings dialogs, driven by useModalState.
+ * Reads ConfigContext and RecordingStateContext directly.
  */
 
 interface SettingsModalsProps {
   modals: {
     modelSettings: boolean;
     deviceSettings: boolean;
-    languageSettings: boolean;
     modelSelector: boolean;
     errorAlert: boolean;
     chunkDropWarning: boolean;
@@ -35,12 +37,7 @@ interface SettingsModalsProps {
   onClose: (name: modalType) => void;
 }
 
-export function SettingsModals({
-  modals,
-  messages,
-  onClose,
-}: SettingsModalsProps) {
-  // Contexts
+export function SettingsModals({ modals, messages, onClose }: SettingsModalsProps) {
   const {
     modelConfig,
     setModelConfig,
@@ -49,8 +46,6 @@ export function SettingsModals({
     error,
     selectedDevices,
     setSelectedDevices,
-    selectedLanguage,
-    setSelectedLanguage,
     transcriptModelConfig,
     setTranscriptModelConfig,
     showConfidenceIndicator,
@@ -58,211 +53,145 @@ export function SettingsModals({
   } = useConfig();
 
   const { isRecording } = useRecordingState();
+  const confidenceId = useId();
+  const legacyProviderId = useId();
+  const legacyModelId = useId();
 
-  return <>
-    {/* Legacy Settings Modal */}
-    {modals.modelSettings && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-        <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col">
-          {/* Header */}
-          <div className="flex justify-between items-center p-6 border-b">
-            <h3 className="text-xl font-semibold text-gray-900">Preferences</h3>
-            <button
-              onClick={() => onClose("modelSettings")
-              }
-              className="text-gray-500 hover:text-gray-700"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
+  // Device changes are saved like Settings > Recording does, not only kept in memory.
+  const changeDevices = async (devices: DeviceChoice) => {
+    setSelectedDevices(devices);
+    try {
+      const saved = await saveDevicePreferences(devices);
+      setSelectedDevices({ micDevice: saved.preferred_mic_device, systemDevice: saved.preferred_system_device });
+    } catch (error) {
+      console.error('Failed to save device preferences:', error);
+      toast.error("Couldn't save the devices.", {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
 
-          {/* Content - Scrollable */}
-          <div className="flex-1 overflow-y-auto p-6 space-y-8">
-            {/* General Preferences Section */}
+  const closeOn = (name: modalType) => (open: boolean) => {
+    if (!open) onClose(name);
+  };
+
+  return (
+    <>
+      {/* Legacy preferences dialog (no current opener). */}
+      <Dialog open={modals.modelSettings} onOpenChange={closeOn('modelSettings')}>
+        <DialogContent className="max-w-[560px]" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Preferences</DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-col gap-8">
             <PreferenceSettings />
-
-            {/* Divider */}
-            <div className="border-t pt-8">
-              <h4 className="text-lg font-semibold text-gray-900 mb-4">AI Model Configuration</h4>
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Summarization Model
-                  </label>
-                  <div className="flex space-x-2">
-                    <select
-                      className="px-3 py-2 text-sm bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                      value={modelConfig.provider}
-                      onChange={(e) => {
-                        const provider = e.target.value as ModelConfig['provider'];
-                        setModelConfig({
-                          ...modelConfig,
-                          provider,
-                          model: modelOptions[provider][0]
-                        });
-                      }}
-                    >
-                      <option value="builtin-ai">Built-in AI</option>
-                      <option value="claude">Claude</option>
-                      <option value="groq">Groq</option>
-                      <option value="ollama">Ollama</option>
-                      <option value="openrouter">OpenRouter</option>
-                      <option value="openai">OpenAI</option>
-                    </select>
-
-                    <select
-                      className="flex-1 px-3 py-2 text-sm bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                      value={modelConfig.model}
-                      onChange={(e) => setModelConfig((prev: ModelConfig) => ({ ...prev, model: e.target.value }))}
-                    >
-                      {modelOptions[modelConfig.provider].map((model: string) => (
-                        <option key={model} value={model}>
-                          {model}
-                        </option>
-                      ))}
-                    </select>
+            <section className="flex flex-col gap-3">
+              <h4 className="text-footnote font-semibold text-ink">Summary model</h4>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Provider" htmlFor={legacyProviderId}>
+                  <NativeSelect
+                    id={legacyProviderId}
+                    value={modelConfig.provider}
+                    onChange={(e) => {
+                      const provider = e.target.value as ModelConfig['provider'];
+                      setModelConfig({ ...modelConfig, provider, model: modelOptions[provider][0] });
+                    }}
+                  >
+                    <option value="builtin-ai">Built-in</option>
+                    <option value="claude">Anthropic</option>
+                    <option value="groq">Groq</option>
+                    <option value="ollama">Ollama</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="openai">OpenAI</option>
+                  </NativeSelect>
+                </Field>
+                <Field label="Model" htmlFor={legacyModelId}>
+                  <NativeSelect
+                    id={legacyModelId}
+                    value={modelConfig.model}
+                    onChange={(e) => setModelConfig((prev: ModelConfig) => ({ ...prev, model: e.target.value }))}
+                  >
+                    {modelOptions[modelConfig.provider].map((model: string) => (
+                      <option key={model} value={model}>
+                        {model}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              </div>
+              {modelConfig.provider === 'ollama' && (
+                <div className="flex flex-col gap-2">
+                  <h4 className="text-footnote font-semibold text-ink">Ollama models</h4>
+                  {error && (
+                    <p role="alert" className="text-small text-rec">
+                      {error}
+                    </p>
+                  )}
+                  <div className="grouped-list flex max-h-[400px] flex-col overflow-y-auto">
+                    {models.map((model) => {
+                      const selected = modelConfig.model === model.name;
+                      return (
+                        <button
+                          type="button"
+                          key={model.id}
+                          aria-pressed={selected}
+                          onClick={() => setModelConfig((prev: ModelConfig) => ({ ...prev, model: model.name }))}
+                          className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left transition-colors duration-150 ease-out hover:bg-fill"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body text-ink">{model.name}</span>
+                            <span className="block text-small tabular-nums text-muted">
+                              {model.size} · Modified {model.modified}
+                            </span>
+                          </span>
+                          {selected ? <Check aria-hidden="true" className="size-4 shrink-0 text-ink" /> : null}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                {modelConfig.provider === 'ollama' && (
-                  <div>
-                    <h4 className="text-lg font-bold mb-4">Available Ollama Models</h4>
-                    {error && (
-                      <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
-                        {error}
-                      </div>
-                    )}
-                    <div className="grid gap-4 max-h-[400px] overflow-y-auto pr-2">
-                      {models.map((model) => (
-                        <div
-                          key={model.id}
-                          className={`bg-white p-4 rounded-lg shadow cursor-pointer transition-colors ${modelConfig.model === model.name ? 'ring-2 ring-blue-500 bg-blue-50' : 'hover:bg-gray-50'
-                            }`}
-                          onClick={() => setModelConfig((prev: ModelConfig) => ({ ...prev, model: model.name }))}
-                        >
-                          <h3 className="font-bold">{model.name}</h3>
-                          <p className="text-gray-600">Size: {model.size}</p>
-                          <p className="text-gray-600">Modified: {model.modified}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+              )}
+            </section>
           </div>
-
-          {/* Footer */}
-          <div className="border-t p-6 flex justify-end">
-            <button
-              onClick={() => onClose('modelSettings')}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-            >
+          <DialogFooter>
+            <Button type="button" onClick={() => onClose('modelSettings')}>
               Done
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-    {/* Device Settings Modal */}
-    {modals.deviceSettings && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4 shadow-xl">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-lg font-semibold text-gray-900">Audio Device Settings</h3>
-            <button
-              onClick={() => onClose('deviceSettings')}
-              className="text-gray-500 hover:text-gray-700"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-
+      {/* Audio devices (opened from the Home device chips). */}
+      <Dialog open={modals.deviceSettings} onOpenChange={closeOn('deviceSettings')}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Audio devices</DialogTitle>
+          </DialogHeader>
           <DeviceSelection
             selectedDevices={selectedDevices}
-            onDeviceChange={setSelectedDevices}
+            onDeviceChange={(devices) => void changeDevices(devices)}
             disabled={isRecording}
           />
-
-          <div className="mt-6 flex justify-end">
-            <button
-              onClick={() => {
-                const micDevice = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : 'Default';
-                const systemDevice = selectedDevices.systemDevice ? cachedDeviceLabel(selectedDevices.systemDevice) : 'Default';
-                toast.success("Devices selected", {
-                  description: `Microphone: ${micDevice}, System Audio: ${systemDevice}`
-                });
-                onClose('deviceSettings');
-              }}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-            >
+          <DialogFooter>
+            {/* No toast: the recorder card already lists the chosen devices. */}
+            <Button type="button" onClick={() => onClose('deviceSettings')}>
               Done
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-    {/* Language Settings Modal */}
-    {modals.languageSettings && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4 shadow-xl">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-lg font-semibold text-gray-900">Language Settings</h3>
-            <button
-              onClick={() => onClose('languageSettings')}
-              className="text-gray-500 hover:text-gray-700"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
+      {/* Transcription model picker (also shown when recording needs a model first). */}
+      <Dialog open={modals.modelSelector} onOpenChange={closeOn('modelSelector')}>
+        <DialogContent className="flex max-h-[90vh] max-w-[560px] flex-col gap-0 p-0" showCloseButton={false}>
+          <DialogHeader className="border-b border-border px-6 pb-4 pt-6">
+            <DialogTitle>
+              {messages.modelSelector ? 'Download a transcription model' : 'Transcription model'}
+            </DialogTitle>
+            {messages.modelSelector ? <DialogDescription>{messages.modelSelector}</DialogDescription> : null}
+          </DialogHeader>
 
-          <LanguageSelection
-            selectedLanguage={selectedLanguage}
-            onLanguageChange={setSelectedLanguage}
-            disabled={isRecording}
-            provider={transcriptModelConfig.provider}
-          />
-
-          <div className="mt-6 flex justify-end">
-            <button
-              onClick={() => onClose('languageSettings')}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
-
-    {/* Model Selection Modal */}
-    {modals.modelSelector && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div className="bg-white rounded-lg max-w-4xl w-full mx-4 shadow-xl max-h-[90vh] flex flex-col">
-          {/* Fixed Header */}
-          <div className="flex justify-between items-center p-6 pb-4 border-b border-gray-200">
-            <h3 className="text-lg font-semibold text-gray-900">
-              {messages.modelSelector ? 'Speech Recognition Setup Required' : 'Transcription Model Settings'}
-            </h3>
-            <button
-              onClick={() => onClose('modelSelector')}
-              className="text-gray-500 hover:text-gray-700"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-
-          {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto p-6 pt-4">
+          <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-5">
             <TranscriptSettings
               transcriptModelConfig={transcriptModelConfig}
               setTranscriptModelConfig={setTranscriptModelConfig}
@@ -270,70 +199,62 @@ export function SettingsModals({
             />
           </div>
 
-          {/* Fixed Footer */}
-          <div className="p-6 pt-4 border-t border-gray-200 flex items-center justify-between">
-            {/* Confidence Indicator Toggle */}
+          <div className="flex items-center justify-between gap-4 border-t border-border px-6 py-4">
             <div className="flex items-center gap-3">
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showConfidenceIndicator}
-                  onChange={(e) => toggleConfidenceIndicator(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+              <Switch
+                id={confidenceId}
+                checked={showConfidenceIndicator}
+                onCheckedChange={toggleConfidenceIndicator}
+              />
+              <label htmlFor={confidenceId} className="cursor-pointer">
+                <span className="block text-body text-ink">Confidence indicators</span>
+                <span className="block text-small text-muted">
+                  Show how sure the model was about each line of the transcript.
+                </span>
               </label>
-              <div>
-                <p className="text-sm font-medium text-gray-700">Show Confidence Indicators</p>
-                <p className="text-xs text-gray-500">Display colored dots showing transcription confidence quality</p>
-              </div>
             </div>
-
-            <button
-              onClick={() => onClose('modelSelector')}
-              className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-md hover:bg-gray-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500"
-            >
-              {messages.modelSelector ? 'Cancel' : 'Done'}
-            </button>
+            {messages.modelSelector ? (
+              <Button type="button" variant="secondary" onClick={() => onClose('modelSelector')}>
+                Cancel
+              </Button>
+            ) : (
+              <Button type="button" onClick={() => onClose('modelSelector')}>
+                Done
+              </Button>
+            )}
           </div>
-        </div>
-      </div>
-    )}
+        </DialogContent>
+      </Dialog>
 
-    {/* Error Alert Modal */}
-    {modals.errorAlert && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <Alert className="max-w-md mx-4 border-red-200 bg-white shadow-xl">
-          <AlertTitle className="text-red-800">Recording Stopped</AlertTitle>
-          <AlertDescription className="text-red-700">
-            {messages.errorAlert}
-            <button
-              onClick={() => onClose('errorAlert')}
-              className="ml-2 text-red-600 hover:text-red-800 underline"
-            >
-              Dismiss
-            </button>
-          </AlertDescription>
-        </Alert>
-      </div>
-    )}
+      {/* Recording stopped because of an error. */}
+      <Dialog open={modals.errorAlert} onOpenChange={closeOn('errorAlert')}>
+        <DialogContent className="max-w-[440px]" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Recording stopped</DialogTitle>
+            <DialogDescription>{messages.errorAlert}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" onClick={() => onClose('errorAlert')}>
+              OK
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-    {/* Chunk Drop Warning Modal */}
-    {modals.chunkDropWarning && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <Alert className="max-w-lg mx-4 border-yellow-200 bg-white shadow-xl">
-          <AlertTitle className="text-yellow-800">Transcription Performance Warning</AlertTitle>
-          <AlertDescription className="text-yellow-700">
-            {messages.chunkDropWarning}
-            <button
-              onClick={() => onClose('chunkDropWarning')}
-              className="ml-2 text-yellow-600 hover:text-yellow-800 underline"
-            >
-              Dismiss
-            </button>
-          </AlertDescription>
-        </Alert>
-      </div>
-    )}
-  </>
+      {/* Transcription falling behind. */}
+      <Dialog open={modals.chunkDropWarning} onOpenChange={closeOn('chunkDropWarning')}>
+        <DialogContent className="max-w-[440px]" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Transcription is falling behind</DialogTitle>
+            <DialogDescription>{messages.chunkDropWarning}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" onClick={() => onClose('chunkDropWarning')}>
+              OK
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 }
