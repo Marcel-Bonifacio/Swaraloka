@@ -31,6 +31,8 @@ const SUMMARY_MODEL_LABELS: Record<string, string> = {
   'qwen3.5:4b': 'Qwen 3.5 4B',
   'gemma3:1b': 'Gemma 3 1B',
   'gemma3:4b': 'Gemma 3 4B',
+  'gemma4:e2b': 'Gemma 4 E2B',
+  'gemma4:e4b': 'Gemma 4 E4B',
 };
 const summaryLabel = (model: string) => SUMMARY_MODEL_LABELS[model] ?? model;
 
