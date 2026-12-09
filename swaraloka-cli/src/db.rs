@@ -63,8 +63,16 @@ pub fn clamp_limit(limit: Option<i64>) -> i64 {
     limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
 }
 
+fn meeting_from_row(r: &sqlx::sqlite::SqliteRow) -> Result<Meeting> {
+    Ok(Meeting {
+        id: r.try_get("id")?,
+        title: r.try_get("title")?,
+        created_at: r.try_get("created_at")?,
+    })
+}
+
 impl Db {
-    /// Opens the database for reading only. Nothing here can change it.
+    /// Opens the database for reading only. No statement here can change it.
     pub async fn open(path: &Path) -> Result<Self> {
         if !path.is_file() {
             bail!(
@@ -81,6 +89,10 @@ impl Db {
         Ok(Self { pool })
     }
 
+    pub async fn close(self) {
+        self.pool.close().await;
+    }
+
     pub async fn meetings(&self, limit: i64) -> Result<Vec<Meeting>> {
         let rows = sqlx::query(
             "SELECT id, title, CAST(created_at AS TEXT) AS created_at
@@ -89,18 +101,15 @@ impl Db {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .iter()
-            .map(|r| Meeting {
-                id: r.get("id"),
-                title: r.get("title"),
-                created_at: r.get("created_at"),
-            })
-            .collect())
+        rows.iter().map(meeting_from_row).collect()
     }
 
     /// A meeting by id, or by the start of its id when that is unambiguous.
     pub async fn meeting(&self, id: &str) -> Result<Meeting> {
+        let id = id.trim();
+        if id.is_empty() {
+            bail!("Give a meeting id");
+        }
         let pattern = format!("{}%", escape_like(id));
         let rows = sqlx::query(
             "SELECT id, title, CAST(created_at AS TEXT) AS created_at FROM meetings
@@ -110,29 +119,31 @@ impl Db {
         .bind(pattern)
         .fetch_all(&self.pool)
         .await?;
-        let exact = rows.first().is_some_and(|r| r.get::<String, _>("id") == id);
-        match rows.len() {
-            0 => bail!("No meeting with id {}", id),
-            n if n > 1 && !exact => bail!("More than one meeting id starts with {}", id),
-            _ => {
-                let r = &rows[0];
-                Ok(Meeting {
-                    id: r.get("id"),
-                    title: r.get("title"),
-                    created_at: r.get("created_at"),
-                })
-            }
+        let Some(first) = rows.first() else {
+            bail!("No meeting with id {}", id);
+        };
+        let first = meeting_from_row(first)?;
+        if rows.len() > 1 && first.id != id {
+            bail!("More than one meeting id starts with {}", id);
         }
+        Ok(first)
     }
 
-    /// The meeting's summary as Markdown, when it has one.
+    /// The meeting's summary as Markdown, or `None` when it has none yet.
     pub async fn summary(&self, meeting_id: &str) -> Result<Option<String>> {
         let result: Option<Option<String>> =
             sqlx::query_scalar("SELECT result FROM summary_processes WHERE meeting_id = ?")
                 .bind(meeting_id)
                 .fetch_optional(&self.pool)
                 .await?;
-        Ok(result.flatten().and_then(|r| summary_markdown(&r)))
+        let Some(result) = result.flatten().filter(|r| !r.trim().is_empty()) else {
+            return Ok(None);
+        };
+        match summary_markdown(&result) {
+            Some(markdown) => Ok(Some(markdown)),
+            // Summaries from older versions are stored in other shapes that only the app reads.
+            None => bail!("This meeting's summary is in an older format. Open it in the app."),
+        }
     }
 
     pub async fn transcript(&self, meeting_id: &str) -> Result<Vec<Segment>> {
@@ -143,14 +154,15 @@ impl Db {
         .bind(meeting_id)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .iter()
-            .map(|r| Segment {
-                start: r.get("audio_start_time"),
-                timestamp: r.get("timestamp"),
-                text: r.get("transcript"),
+        rows.iter()
+            .map(|r| {
+                Ok(Segment {
+                    start: r.try_get("audio_start_time")?,
+                    timestamp: r.try_get("timestamp")?,
+                    text: r.try_get("transcript")?,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Meetings whose title or transcript contains the text, newest first.
@@ -175,24 +187,23 @@ impl Db {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .iter()
+        rows.iter()
             .map(|r| {
-                let title: String = r.get("title");
-                let hit: Option<String> = r.get("hit");
+                let meeting = meeting_from_row(r)?;
+                let hit: Option<String> = r.try_get("hit")?;
                 let (matched, excerpt) = match hit {
                     Some(text) => ("transcript", excerpt_around(&text, query)),
-                    None => ("title", title.clone()),
+                    None => ("title", meeting.title.clone()),
                 };
-                MeetingMatch {
-                    id: r.get("id"),
-                    title,
-                    created_at: r.get("created_at"),
+                Ok(MeetingMatch {
+                    id: meeting.id,
+                    title: meeting.title,
+                    created_at: meeting.created_at,
                     matched: matched.to_string(),
                     excerpt,
-                }
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Action items, or `None` when this database is from a version without them.
@@ -221,18 +232,32 @@ impl Db {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(Some(
-            rows.iter()
-                .map(|r| ActionItem {
-                    meeting_id: r.get("meeting_id"),
-                    meeting_title: r.get("meeting_title"),
-                    text: r.get("text"),
-                    owner: r.get("owner"),
-                    due: r.get("due"),
-                    done: r.get("done"),
+        rows.iter()
+            .map(|r| {
+                Ok(ActionItem {
+                    meeting_id: r.try_get("meeting_id")?,
+                    meeting_title: r.try_get("meeting_title")?,
+                    text: r.try_get("text")?,
+                    owner: r.try_get("owner")?,
+                    due: r.try_get("due")?,
+                    done: r.try_get("done")?,
                 })
-                .collect(),
-        ))
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Some)
+    }
+}
+
+/// A message for the person at the keyboard, for the errors they can do
+/// something about.
+pub fn explain(error: &anyhow::Error) -> String {
+    let text = format!("{:#}", error);
+    if text.contains("database is locked") {
+        "Swaraloka is saving right now. Try again in a moment.".to_string()
+    } else if text.contains("readonly database") {
+        "This database can't be read from a folder that is read-only. Copy it somewhere writable and pass --db <path>.".to_string()
+    } else {
+        text
     }
 }
 
@@ -400,12 +425,14 @@ pub mod tests {
             Some("## Decisions\n- Ship it")
         );
         assert_eq!(db.summary("meeting-bbb2").await.unwrap(), None);
+        assert!(db.meeting("  ").await.is_err());
 
         let transcript = db.transcript("meeting-aaa1").await.unwrap();
         assert_eq!(
             transcript_text(&transcript),
             "[00:01] Hello everyone, let's start.\n[00:07] Ben will check the budget.\n[10:00:05] An older line"
         );
+        db.close().await;
         let _ = std::fs::remove_file(path);
     }
 
@@ -427,6 +454,7 @@ pub mod tests {
             .all(|h| h.title.contains('%')));
         assert!(db.search("_", 10).await.unwrap().is_empty());
         assert!(db.search("  ", 10).await.unwrap().is_empty());
+        db.close().await;
         let _ = std::fs::remove_file(path);
     }
 
@@ -443,6 +471,38 @@ pub mod tests {
         assert!(Db::open(Path::new("/nonexistent/swaraloka.sqlite"))
             .await
             .is_err());
+        db.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn odd_rows_are_errors_not_crashes() {
+        let (db, path) = sample_db("odd").await;
+        db.close().await;
+        let options = SqliteConnectOptions::new().filename(&path);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE meetings SET title = x'00ff' WHERE id = 'meeting-bbb2'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result)
+             VALUES ('meeting-bbb2', 'completed', 't', 't', '{\"summary_json\":[]}')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let db = Db::open(&path).await.unwrap();
+        assert!(db.meetings(10).await.is_err());
+        let old = db.summary("meeting-bbb2").await.unwrap_err();
+        assert!(old.to_string().contains("older format"), "{old}");
+        db.close().await;
         let _ = std::fs::remove_file(path);
     }
 
@@ -461,5 +521,13 @@ pub mod tests {
             "会议 记录 budget"
         );
         assert_eq!(summary_markdown(r#"{"markdown":"  "}"#), None);
+        assert!(explain(&anyhow::anyhow!(
+            "error returned from database: (code: 5) database is locked"
+        ))
+        .contains("saving"));
+        assert_eq!(
+            explain(&anyhow::anyhow!("No meeting with id x")),
+            "No meeting with id x"
+        );
     }
 }

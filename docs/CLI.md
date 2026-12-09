@@ -1,6 +1,6 @@
 # Command line and MCP server
 
-`swaraloka` is a small program that reads your meetings from a terminal. It can also serve them to tools on the same computer over [MCP](https://modelcontextprotocol.io). It opens the app's database for reading only, so it cannot change or delete anything. It makes no network connections.
+`swaraloka` is a small program that reads your meetings from a terminal. It can also serve them to tools on the same computer over [MCP](https://modelcontextprotocol.io). It opens the app's database for reading only, so it cannot change or delete your meetings. It makes no network connections.
 
 It is built separately from the desktop app and is not bundled with it yet.
 
@@ -12,7 +12,7 @@ From the repository root:
 cargo build --release -p swaraloka-cli
 ```
 
-The program is `target/release/swaraloka` (`swaraloka.exe` on Windows). It does not need the app's sidecar or Xcode.
+The program is `target/release/swaraloka` (`swaraloka.exe` on Windows). It does not need the app's sidecar or the full Xcode app, only a C compiler (on macOS, the Command Line Tools).
 
 ## Commands
 
@@ -28,14 +28,17 @@ The program is `target/release/swaraloka` (`swaraloka.exe` on Windows). It does 
 
 - A meeting id can be shortened to its first few characters, as `list` prints it.
 - `--json` prints JSON from `list`, `search`, `transcript` and `actions`.
-- `--limit N` sets how many rows come back (default 20, at most 200).
+- `--limit N` (or `-n N`) sets how many rows come back (default 20, at most 200).
+- Put `--` before search text that starts with a dash: `swaraloka search -- --draft`.
 - `--db <path>` reads a database somewhere else. By default the program reads `meeting_minutes.sqlite` in the app's data folder, which `swaraloka path` prints.
-- `search` matches the exact text, ignoring case. It does not use the app's search index.
+- `search` matches the exact text. Case is ignored for the letters A to Z only, so `école` does not find `ÉCOLE`. It does not use the app's search index.
+- A summary written by an older version, in a format only the app reads, is reported as such instead of printed.
+- If the database uses SQLite's write-ahead log, opening it can create `-wal` and `-shm` helper files next to it. Your meetings are not changed.
 - `actions` shows what the app has stored. The app reads action items from a summary when you open its Action items page, so a new summary shows up here after that.
 
 ## MCP server
 
-`swaraloka mcp` speaks MCP over standard input and output. A tool that supports MCP starts it as a child process; nothing listens on a port. Example configuration:
+`swaraloka mcp` speaks MCP over standard input and output. It starts even if the app has never run; its tools then say that there is no database yet. A tool that supports MCP starts it as a child process; nothing listens on a port. Example configuration:
 
 ```json
 {

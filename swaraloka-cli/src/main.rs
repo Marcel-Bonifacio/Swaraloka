@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Result};
 
-use db::{clamp_limit, default_database_path, transcript_text, Db};
+use db::{clamp_limit, default_database_path, explain, transcript_text, Db};
 
 const HELP: &str = "\
 Read Swaraloka meetings from the command line. Nothing here changes your data.
@@ -26,7 +26,16 @@ Commands:
   path                                 Print where the database is
 
 A meeting id can be shortened to its first few characters.
+Put -- before search text that starts with a dash.
 ";
+
+/// Adds a line to the output buffer.
+macro_rules! outln {
+    ($out:expr, $($arg:tt)*) => {{
+        $out.push_str(&format!($($arg)*));
+        $out.push('\n');
+    }};
+}
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -66,6 +75,8 @@ fn parse_args(raw: impl IntoIterator<Item = String>) -> Result<Args> {
             "--done" => args.done = true,
             "--all" => args.all = true,
             "-h" | "--help" => positional.insert(0, "help".to_string()),
+            // Everything after "--" is text, even if it starts with a dash.
+            "--" => positional.extend(raw.by_ref()),
             flag if flag.starts_with("--") => bail!("Unknown option: {}", flag),
             _ => positional.push(arg),
         }
@@ -85,32 +96,35 @@ fn one_word<'a>(args: &'a Args, what: &str) -> Result<&'a str> {
 
 async fn run(args: Args) -> Result<()> {
     if args.command == "help" {
-        print!("{}", HELP);
-        return Ok(());
+        return emit(HELP);
     }
     let path = match &args.db {
         Some(path) => path.clone(),
         None => default_database_path()?,
     };
     if args.command == "path" {
-        println!("{}", path.display());
-        return Ok(());
+        return emit(&format!("{}\n", path.display()));
     }
     if !["list", "search", "summary", "transcript", "actions", "mcp"]
         .contains(&args.command.as_str())
     {
         bail!("Unknown command: {}. Run `swaraloka help`.", args.command);
     }
+    if args.command == "mcp" {
+        // The server opens the database when a tool first needs it.
+        return mcp::serve(mcp::Source::new(path)).await;
+    }
     let db = Db::open(&path).await?;
+    let mut out = String::new();
     let limit = clamp_limit(args.limit);
     match args.command.as_str() {
         "list" => {
             let meetings = db.meetings(limit).await?;
             if args.json {
-                println!("{}", serde_json::to_string_pretty(&meetings)?);
+                outln!(out, "{}", serde_json::to_string_pretty(&meetings)?);
             } else {
                 for m in &meetings {
-                    println!("{}  {}  {}", short(&m.id), day(&m.created_at), m.title);
+                    outln!(out, "{}  {}  {}", short(&m.id), day(&m.created_at), m.title);
                 }
             }
         }
@@ -120,19 +134,20 @@ async fn run(args: Args) -> Result<()> {
             }
             let hits = db.search(&args.words.join(" "), limit).await?;
             if args.json {
-                println!("{}", serde_json::to_string_pretty(&hits)?);
+                outln!(out, "{}", serde_json::to_string_pretty(&hits)?);
             } else if hits.is_empty() {
-                println!("No meetings match.");
+                outln!(out, "No meetings match.");
             } else {
                 for hit in &hits {
-                    println!(
+                    outln!(
+                        out,
                         "{}  {}  {}",
                         short(&hit.id),
                         day(&hit.created_at),
                         hit.title
                     );
                     if hit.matched == "transcript" {
-                        println!("    {}", hit.excerpt);
+                        outln!(out, "    {}", hit.excerpt);
                     }
                 }
             }
@@ -140,7 +155,7 @@ async fn run(args: Args) -> Result<()> {
         "summary" => {
             let meeting = db.meeting(one_word(&args, "meeting-id")?).await?;
             match db.summary(&meeting.id).await? {
-                Some(markdown) => println!("{}", markdown),
+                Some(markdown) => outln!(out, "{}", markdown),
                 None => bail!("\"{}\" has no summary yet.", meeting.title),
             }
         }
@@ -148,9 +163,9 @@ async fn run(args: Args) -> Result<()> {
             let meeting = db.meeting(one_word(&args, "meeting-id")?).await?;
             let segments = db.transcript(&meeting.id).await?;
             if args.json {
-                println!("{}", serde_json::to_string_pretty(&segments)?);
+                outln!(out, "{}", serde_json::to_string_pretty(&segments)?);
             } else {
-                println!("{}", transcript_text(&segments));
+                outln!(out, "{}", transcript_text(&segments));
             }
         }
         "actions" => {
@@ -159,7 +174,7 @@ async fn run(args: Args) -> Result<()> {
                 bail!("This version of Swaraloka does not track action items.");
             };
             if args.json {
-                println!("{}", serde_json::to_string_pretty(&items)?);
+                outln!(out, "{}", serde_json::to_string_pretty(&items)?);
             } else {
                 for item in &items {
                     let mut line = format!("[{}] {}", if item.done { "x" } else { " " }, item.text);
@@ -174,14 +189,27 @@ async fn run(args: Args) -> Result<()> {
                     if let Some(title) = &item.meeting_title {
                         line.push_str(&format!("  ({})", title));
                     }
-                    println!("{}", line);
+                    outln!(out, "{}", line);
                 }
             }
         }
-        "mcp" => mcp::serve(&db).await?,
-        _ => unreachable!(),
+        _ => unreachable!("commands are checked above"),
     }
-    Ok(())
+    db.close().await;
+    emit(&out)
+}
+
+/// Writes the output. A reader that stops early (`| head`) is not an error.
+fn emit(text: &str) -> Result<()> {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    match stdout
+        .write_all(text.as_bytes())
+        .and_then(|_| stdout.flush())
+    {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 /// The first 12 characters of an id: enough to tell meetings apart and to pass back in.
@@ -203,7 +231,7 @@ async fn main() -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("swaraloka: {}", e);
+            eprintln!("swaraloka: {}", explain(&e));
             ExitCode::FAILURE
         }
     }
@@ -230,6 +258,10 @@ mod tests {
         assert!(parse("list --limit many").is_err());
         assert!(parse("list --delete").is_err());
         assert!(parse("--db").is_err());
+        assert_eq!(
+            parse("search -- --limit -n").unwrap().words,
+            vec!["--limit", "-n"]
+        );
         assert_eq!(short("0123456789abcdef"), "0123456789ab");
         assert_eq!(day("2026-12-01T10:00:00Z"), "2026-12-01");
     }
