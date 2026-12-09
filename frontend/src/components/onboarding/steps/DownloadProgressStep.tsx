@@ -13,8 +13,7 @@ import { useOnboarding } from '@/contexts/OnboardingContext';
 import { toast } from 'sonner';
 import { getSummaryModelSizeLabel, getSummaryModelSizeMb } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
-
-const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
+import { isSpeechModelReady, speechDownloadEvents } from '@/lib/speech-model';
 
 // The native side rejects a second request for a model that is already downloading. That is
 // not a failure: the first download keeps running and keeps sending its own progress.
@@ -37,13 +36,14 @@ export function DownloadProgressStep() {
     goNext,
     selectedSummaryModel,
     recommendedSummaryModel,
-    parakeetDownloaded,
-    parakeetProgressInfo,
-    setParakeetDownloaded,
+    speechModel,
+    speechModelDownloaded,
+    speechModelProgressInfo,
+    setSpeechModelDownloaded,
     summaryModelDownloaded,
     setSummaryModelDownloaded,
     startBackgroundDownloads,
-    retryParakeetDownload,
+    retrySpeechModelDownload,
   } = useOnboarding();
   const { finish } = useOnboardingFinish();
 
@@ -51,12 +51,12 @@ export function DownloadProgressStep() {
 
   // Start from the last progress the context saw, so coming back to this step mid-download
   // shows where the download is rather than 0%.
-  const [parakeetState, setParakeetState] = useState<DownloadState>({
-    status: parakeetDownloaded ? 'completed' : 'waiting',
-    progress: parakeetDownloaded ? 100 : parakeetProgressInfo.percent,
-    downloadedMb: parakeetProgressInfo.downloadedMb,
-    totalMb: parakeetProgressInfo.totalMb || 670,
-    speedMbps: parakeetProgressInfo.speedMbps,
+  const [speechState, setSpeechState] = useState<DownloadState>({
+    status: speechModelDownloaded ? 'completed' : 'waiting',
+    progress: speechModelDownloaded ? 100 : speechModelProgressInfo.percent,
+    downloadedMb: speechModelProgressInfo.downloadedMb,
+    totalMb: speechModelProgressInfo.totalMb || speechModel.sizeMb,
+    speedMbps: speechModelProgressInfo.speedMbps,
   });
 
   const [summaryState, setSummaryState] = useState<DownloadState>({
@@ -70,7 +70,7 @@ export function DownloadProgressStep() {
   const [isCompleting, setIsCompleting] = useState(false);
   // Presentation only (non-macOS): "Continue" shows the done screen; its button finishes.
   const [showReady, setShowReady] = useState(false);
-  const parakeetDownloadStartedRef = useRef(false);
+  const speechDownloadStartedRef = useRef(false);
   const summaryDownloadStartedRef = useRef(false);
   const retryingRef = useRef(false);
   const retryingSummaryRef = useRef(false);
@@ -83,11 +83,11 @@ export function DownloadProgressStep() {
       return;
     }
 
-    console.log('[DownloadProgressStep] Retrying Parakeet download');
+    console.log('[DownloadProgressStep] Retrying speech model download');
     retryingRef.current = true;
 
     // Reset error state
-    setParakeetState((prev) => ({
+    setSpeechState((prev) => ({
       ...prev,
       status: 'waiting',
       error: undefined,
@@ -98,11 +98,11 @@ export function DownloadProgressStep() {
 
     try {
       // Through the context, so a download it already has running is not requested twice.
-      await retryParakeetDownload();
+      await retrySpeechModelDownload();
       // Progress events will update state
     } catch (error) {
       console.error('[DownloadProgressStep] Retry failed:', error);
-      setParakeetState((prev) => ({
+      setSpeechState((prev) => ({
         ...prev,
         status: 'error',
         error: error instanceof Error ? error.message : String(error || "Couldn't restart the download."),
@@ -169,20 +169,20 @@ export function DownloadProgressStep() {
 
   // Start the required transcription model immediately; summary readiness must not block it.
   useEffect(() => {
-    if (parakeetDownloadStartedRef.current) return;
-    parakeetDownloadStartedRef.current = true;
+    if (speechDownloadStartedRef.current) return;
+    speechDownloadStartedRef.current = true;
 
-    if (!parakeetDownloaded) {
-      setParakeetState((prev) => ({ ...prev, status: 'downloading' }));
+    if (!speechModelDownloaded) {
+      setSpeechState((prev) => ({ ...prev, status: 'downloading' }));
     }
 
     startBackgroundDownloads({
-      includeParakeet: true,
+      includeSpeechModel: true,
       includeSummary: false,
     }).catch((error) => {
-      console.error('Failed to start Parakeet download:', error);
-      if (!parakeetDownloaded) {
-        setParakeetState((prev) => ({ ...prev, status: 'error', error: String(error) }));
+      console.error('Failed to start speech model download:', error);
+      if (!speechModelDownloaded) {
+        setSpeechState((prev) => ({ ...prev, status: 'error', error: String(error) }));
       }
     });
   }, []);
@@ -196,70 +196,78 @@ export function DownloadProgressStep() {
     startSummaryDownload();
   }, [selectedSummaryModel]);
 
-  // Listen to Parakeet download progress
+  // Listen to speech model download progress. Parakeet reports megabytes and
+  // speed; Whisper reports a percentage only.
   useEffect(() => {
-    const unlistenProgress = listen<ParakeetDownloadProgressEvent>(
-      'parakeet-model-download-progress',
-      (event) => {
-        const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
-        if (modelName !== PARAKEET_MODEL) return;
+    const { provider, model, sizeMb } = speechModel;
+    const events = speechDownloadEvents(provider);
 
-        if (status === 'cancelled') {
-          setParakeetState((prev) => ({
-            ...prev,
-            status: 'cancelled',
-            progress: 0,
-            downloadedMb: 0,
-            speedMbps: 0,
-          }));
-          setParakeetDownloaded(false);
-          return;
-        }
+    const unlistenProgress =
+      provider === 'parakeet'
+        ? listen<ParakeetDownloadProgressEvent>(events.progress, (event) => {
+            const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
+            if (modelName !== model) return;
 
-        setParakeetState((prev) => ({
+            if (status === 'cancelled') {
+              setSpeechState((prev) => ({
+                ...prev,
+                status: 'cancelled',
+                progress: 0,
+                downloadedMb: 0,
+                speedMbps: 0,
+              }));
+              setSpeechModelDownloaded(false);
+              return;
+            }
+
+            setSpeechState((prev) => ({
+              ...prev,
+              status: status === 'completed' ? 'completed' : 'downloading',
+              progress,
+              downloadedMb: downloaded_mb ?? prev.downloadedMb,
+              totalMb: total_mb ?? prev.totalMb,
+              speedMbps: speed_mbps ?? prev.speedMbps,
+            }));
+
+            if (status === 'completed') {
+              setSpeechModelDownloaded(true);
+            }
+          })
+        : listen<{ modelName: string; progress: number }>(events.progress, (event) => {
+            const { modelName, progress } = event.payload;
+            if (modelName !== model) return;
+            setSpeechState((prev) => ({
+              ...prev,
+              status: 'downloading',
+              progress,
+              downloadedMb: Math.round((sizeMb * progress) / 100),
+              totalMb: sizeMb,
+            }));
+          });
+
+    const unlistenComplete = listen<{ modelName: string }>(events.complete, (event) => {
+      if (event.payload.modelName === model) {
+        setSpeechState((prev) => ({ ...prev, status: 'completed', progress: 100 }));
+        setSpeechModelDownloaded(true);
+      }
+    });
+
+    const unlistenError = listen<{ modelName: string; error: string }>(events.error, (event) => {
+      if (event.payload.modelName === model && !isAlreadyDownloading(event.payload.error)) {
+        setSpeechState((prev) => ({
           ...prev,
-          status: status === 'completed' ? 'completed' : 'downloading',
-          progress,
-          downloadedMb: downloaded_mb ?? prev.downloadedMb,
-          totalMb: total_mb ?? prev.totalMb,
-          speedMbps: speed_mbps ?? prev.speedMbps,
+          status: 'error',
+          error: event.payload.error,
         }));
-
-        if (status === 'completed') {
-          setParakeetDownloaded(true);
-        }
       }
-    );
-
-    const unlistenComplete = listen<{ modelName: string }>(
-      'parakeet-model-download-complete',
-      (event) => {
-        if (event.payload.modelName === PARAKEET_MODEL) {
-          setParakeetState((prev) => ({ ...prev, status: 'completed', progress: 100 }));
-          setParakeetDownloaded(true);
-        }
-      }
-    );
-
-    const unlistenError = listen<{ modelName: string; error: string }>(
-      'parakeet-model-download-error',
-      (event) => {
-        if (event.payload.modelName === PARAKEET_MODEL && !isAlreadyDownloading(event.payload.error)) {
-          setParakeetState((prev) => ({
-            ...prev,
-            status: 'error',
-            error: event.payload.error,
-          }));
-        }
-      }
-    );
+    });
 
     return () => {
       unlistenProgress.then((fn) => fn());
       unlistenComplete.then((fn) => fn());
       unlistenError.then((fn) => fn());
     };
-  }, []);
+  }, [speechModel]);
 
   // Listen to Summary Model download progress (always downloading for builtin-ai)
   useEffect(() => {
@@ -329,7 +337,7 @@ export function DownloadProgressStep() {
           totalMb: getSummaryModelSizeMb(selectedSummaryModel),
         }));
         await startBackgroundDownloads({
-          includeParakeet: false,
+          includeSpeechModel: false,
           includeSummary: true,
           summaryModel: selectedSummaryModel,
         });
@@ -343,20 +351,19 @@ export function DownloadProgressStep() {
   const handleContinue = async () => {
     // Verify actual model availability (catches state drift)
     try {
-      await invoke('parakeet_init');
-      const actuallyAvailable = await invoke<boolean>('parakeet_has_available_models');
+      const actuallyAvailable = await isSpeechModelReady(speechModel);
 
-      if (actuallyAvailable && !parakeetDownloaded) {
+      if (actuallyAvailable && !speechModelDownloaded) {
         console.log('[DownloadProgressStep] Model available but state not updated');
-        setParakeetDownloaded(true);
-        setParakeetState((prev) => ({
+        setSpeechModelDownloaded(true);
+        setSpeechState((prev) => ({
           ...prev,
           status: 'completed',
           progress: 100,
         }));
       } else if (
         !actuallyAvailable &&
-        (parakeetState.status === 'error' || parakeetState.status === 'cancelled')
+        (speechState.status === 'error' || speechState.status === 'cancelled')
       ) {
         toast.error('The transcription model is required.', {
           description: 'Select Try again to restart the download.',
@@ -368,7 +375,7 @@ export function DownloadProgressStep() {
     }
 
     // Check if downloads are complete for toast notification
-    const downloadsComplete = parakeetState.status === 'completed' &&
+    const downloadsComplete = speechState.status === 'completed' &&
       summaryState.status === 'completed';
 
     // Show toast if downloads still in progress
@@ -404,9 +411,9 @@ export function DownloadProgressStep() {
     }
   };
 
-  const parakeetFailed = parakeetState.status === 'error' || parakeetState.status === 'cancelled';
-  const parakeetBusy = !parakeetDownloaded && !parakeetFailed;
-  const continueLabel = parakeetBusy ? 'Downloading transcription model…' : 'Continue';
+  const speechFailed = speechState.status === 'error' || speechState.status === 'cancelled';
+  const speechBusy = !speechModelDownloaded && !speechFailed;
+  const continueLabel = speechBusy ? 'Downloading transcription model…' : 'Continue';
 
   if (showReady) {
     return <OnboardingReady onStart={handleStart} starting={isCompleting} />;
@@ -427,14 +434,14 @@ export function DownloadProgressStep() {
             size="lg"
             className="min-w-[220px]"
             onClick={handleContinue}
-            disabled={!parakeetDownloaded}
-            aria-busy={parakeetBusy || undefined}
+            disabled={!speechModelDownloaded}
+            aria-busy={speechBusy || undefined}
           >
-            {parakeetBusy && <Spinner size={14} className="text-current" />}
+            {speechBusy && <Spinner size={14} className="text-current" />}
             {continueLabel}
           </Button>
           {/* Shown once the transcription model is ready and the summary model is still downloading. */}
-          {parakeetDownloaded && !summaryModelDownloaded && (
+          {speechModelDownloaded && !summaryModelDownloaded && (
             <p className="text-center text-footnote text-muted" role="status">
               The summary model keeps downloading in the background.
             </p>
@@ -445,8 +452,8 @@ export function DownloadProgressStep() {
       <SettingsGroup>
         <DownloadRow
           title="Transcription model"
-          detail="Parakeet · about 670 MB"
-          state={parakeetState}
+          detail={speechModel.sizeMb ? `${speechModel.label} · about ${speechModel.sizeMb} MB` : speechModel.label}
+          state={speechState}
           onRetry={handleRetryDownload}
         />
 

@@ -8,6 +8,7 @@ import { RecordingSettings } from '@/components/RecordingSettings';
 import { NotificationPreferences, StorageLocationsSettings } from '@/components/PreferenceSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
+import { MemorySettings } from '@/components/MemorySettings';
 import { LanguageSelection } from '@/components/LanguageSelection';
 import { About } from '@/components/About';
 import { SettingsSection } from '@/components/molecules/settings-section';
@@ -159,6 +160,7 @@ export default function SettingsPage() {
 
           {activeTab === 'general' && (
             <>
+              <MemorySettings />
               <NotificationPreferences />
               <BetaSettings />
             </>

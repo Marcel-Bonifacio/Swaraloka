@@ -89,6 +89,8 @@ export type MeetingSummary = Summary | SummaryDataResponse;
 
 export type SummaryProcessStatus =
   | 'pending'
+  /** A summary on this computer is queued until the recording stops. */
+  | 'waiting'
   | 'processing'
   | 'completed'
   | 'failed'

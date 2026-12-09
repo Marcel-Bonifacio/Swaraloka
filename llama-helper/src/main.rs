@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use encoding_rs;
-use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
@@ -36,6 +36,10 @@ enum Request {
         repeat_penalty: Option<f32>,
         penalty_last_n: Option<i32>,
         stop_tokens: Option<Vec<String>>,
+        /// Cache precision: "q8_0" halves cache memory; anything else keeps f16.
+        kv_cache: Option<String>,
+        /// Upper bound on threads; the default is (cores / 2) + 2.
+        max_threads: Option<i32>,
     },
     Ping,
     Shutdown,
@@ -275,6 +279,59 @@ fn get_default_gpu_layers(model_path: &PathBuf, context_size: u32) -> u32 {
 }
 
 // ============================================================================
+// Context sizing
+// ============================================================================
+
+/// Tokens decoded per step while reading the prompt. Larger batches only add
+/// memory for compute buffers; the prompt is read in steps of this size.
+const PROMPT_BATCH: u32 = 512;
+
+/// Smallest context worth creating, so tiny prompts do not cause churn.
+const MIN_CONTEXT: u32 = 2048;
+
+/// Answer room kept free even when the prompt is long.
+const MIN_ANSWER_TOKENS: u64 = 256;
+
+/// Size the context for one request: the prompt plus the answer, rounded up
+/// to 256 tokens, at least `MIN_CONTEXT` and never above `ceiling`. A long
+/// prompt shortens the answer rather than overflowing the context.
+/// Returns `(n_ctx, max_tokens)`.
+fn plan_context(prompt_tokens: usize, max_tokens: i32, ceiling: u32) -> Result<(u32, i32)> {
+    let ceiling = u64::from(ceiling.max(MIN_ANSWER_TOKENS as u32));
+    let prompt = prompt_tokens as u64;
+    if prompt + MIN_ANSWER_TOKENS > ceiling {
+        anyhow::bail!(
+            "the prompt has {} tokens, too many for a {}-token context",
+            prompt,
+            ceiling
+        );
+    }
+    let max_tokens = (max_tokens.max(1) as u64).min(ceiling - prompt);
+    let needed = (prompt + max_tokens).div_ceil(256) * 256;
+    let n_ctx = needed.max(u64::from(MIN_CONTEXT)).min(ceiling);
+    Ok((n_ctx as u32, max_tokens as i32))
+}
+
+fn context_params(n_ctx: u32, threads: i32, quantized_cache: bool) -> Result<LlamaContextParams> {
+    let batch = PROMPT_BATCH.min(n_ctx);
+    let params = LlamaContextParams::default()
+        .with_n_ctx(Some(NonZeroU32::new(n_ctx).context("Invalid ctx size")?))
+        .with_n_batch(batch)
+        .with_n_ubatch(batch)
+        .with_n_threads(threads)
+        .with_n_threads_batch(threads)
+        // One sequence at a time: sliding-window layers only need their window.
+        .with_swa_full(false);
+    Ok(if quantized_cache {
+        params
+            .with_type_k(KvCacheType::Q8_0)
+            .with_type_v(KvCacheType::Q8_0)
+    } else {
+        params
+    })
+}
+
+// ============================================================================
 // Model State Management
 // ============================================================================
 
@@ -315,14 +372,18 @@ impl ModelState {
     }
 
     fn load_model_if_needed(&mut self, model_path: PathBuf, context_size: u32) -> Result<()> {
-        // Check if model is already loaded
-        if let Some(ref loaded_path) = self.model_path {
-            if loaded_path == &model_path && self.context_size == context_size {
-                eprintln!("✓ Model already loaded");
-                self.update_activity();
-                return Ok(());
-            }
+        // The context is created per request, so a new context ceiling does
+        // not need a reload.
+        if self.model_path.as_ref() == Some(&model_path) && self.model.is_some() {
+            eprintln!("✓ Model already loaded");
+            self.context_size = context_size;
+            self.update_activity();
+            return Ok(());
         }
+
+        // Free the old model first so two models are never in memory at once.
+        self.model = None;
+        self.model_path = None;
 
         eprintln!("📥 Loading model: {}", model_path.display());
 
@@ -351,53 +412,67 @@ impl ModelState {
         max_tokens: i32,
         sampling: SamplingConfig,
         stop_tokens: Vec<String>,
+        quantized_cache: bool,
+        max_threads: Option<i32>,
     ) -> Result<String> {
         let start_time = Instant::now();
         let model = self.model.as_ref().context("Model not loaded")?;
 
         // Calculate thread count (conservative default: max(1, (Cores / 2) + 2))
         // This ensures the UI thread is never starved
-        let threads: i32 = std::thread::available_parallelism()
+        let default_threads: i32 = std::thread::available_parallelism()
             .map(|n| {
                 let cores = n.get() as i32;
                 ((cores / 2) + 2).max(1)
             })
             .unwrap_or(2);
-
-        let ctx_params = LlamaContextParams::default()
-            .with_n_ctx(Some(
-                NonZeroU32::new(self.context_size).context("Invalid ctx size")?,
-            ))
-            .with_n_batch(self.context_size)
-            .with_n_threads(threads)
-            .with_n_threads_batch(threads);
-
-        let mut ctx = model
-            .new_context(&self.backend, ctx_params)
-            .context("unable to create the llama_context")?;
+        let threads = max_threads.map_or(default_threads, |cap| default_threads.min(cap.max(1)));
 
         let tokens_list = model
             .str_to_token(&prompt, AddBos::Always)
             .with_context(|| "failed to tokenize prompt")?;
+        let (n_ctx, max_tokens) = plan_context(tokens_list.len(), max_tokens, self.context_size)?;
 
-        eprintln!("📝 Tokenized prompt: {} tokens", tokens_list.len());
+        eprintln!(
+            "📝 Tokenized prompt: {} tokens; context {} of at most {}, answer up to {}",
+            tokens_list.len(),
+            n_ctx,
+            self.context_size,
+            max_tokens
+        );
 
-        // Use context size for batch capacity to handle long prompts
-        let batch_size = self.context_size as usize;
-        let mut batch = LlamaBatch::new(batch_size, 1);
+        let mut ctx = match model.new_context(
+            &self.backend,
+            context_params(n_ctx, threads, quantized_cache)?,
+        ) {
+            Ok(ctx) => ctx,
+            Err(e) if quantized_cache => {
+                // A q8_0 V cache needs flash attention, which some backends lack.
+                eprintln!("⚠️ Compact cache unavailable ({}); using f16", e);
+                model
+                    .new_context(&self.backend, context_params(n_ctx, threads, false)?)
+                    .context("unable to create the llama_context")?
+            }
+            Err(e) => return Err(e).context("unable to create the llama_context"),
+        };
 
-        let last_index: i32 = (tokens_list.len() - 1) as i32;
-        for (i, token) in (0_i32..).zip(tokens_list.into_iter()) {
-            let is_last = i == last_index;
-            batch
-                .add(token, i, &[0], is_last)
-                .context("Failed to add token to batch")?;
+        // Read the prompt in steps of PROMPT_BATCH tokens.
+        let mut batch = LlamaBatch::new(PROMPT_BATCH as usize, 1);
+        let n_prompt = tokens_list.len();
+        for (step, chunk) in tokens_list.chunks(PROMPT_BATCH as usize).enumerate() {
+            batch.clear();
+            let first = step * PROMPT_BATCH as usize;
+            for (offset, token) in chunk.iter().enumerate() {
+                let pos = first + offset;
+                batch
+                    .add(*token, pos as i32, &[0], pos + 1 == n_prompt)
+                    .context("Failed to add token to batch")?;
+            }
+            ctx.decode(&mut batch).context("llama_decode() failed")?;
         }
-
-        ctx.decode(&mut batch).context("llama_decode() failed")?;
         let prompt_time = start_time.elapsed();
 
-        let n_prompt_tokens = batch.n_tokens();
+        let n_prompt_tokens = n_prompt as i32;
         let mut n_cur = n_prompt_tokens;
         let mut decoder = encoding_rs::UTF_8.new_decoder();
         let mut output = String::new();
@@ -600,6 +675,8 @@ fn main() -> Result<()> {
                         repeat_penalty,
                         penalty_last_n,
                         stop_tokens,
+                        kv_cache,
+                        max_threads,
                     }) => {
                         let max_tokens = max_tokens.unwrap_or(512);
                         let context_size = context_size.unwrap_or(2048);
@@ -633,6 +710,8 @@ fn main() -> Result<()> {
                             max_tokens,
                             sampling,
                             stop_tokens,
+                            kv_cache.as_deref() == Some("q8_0"),
+                            max_threads,
                         ) {
                             Ok(text) => {
                                 send_response(&Response::Response { text, error: None })?;
@@ -676,6 +755,47 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_prompt_gets_minimum_context() {
+        assert_eq!(plan_context(300, 1024, 8192).unwrap(), (MIN_CONTEXT, 1024));
+    }
+
+    #[test]
+    fn context_fits_prompt_and_answer_rounded_up() {
+        let (n_ctx, answer) = plan_context(3000, 2048, 8192).unwrap();
+        assert_eq!(answer, 2048);
+        assert_eq!(n_ctx, 5120); // 5048 rounded up to 256
+        assert!(n_ctx as usize >= 3000 + 2048);
+    }
+
+    #[test]
+    fn long_prompt_shortens_answer_instead_of_overflowing() {
+        let (n_ctx, answer) = plan_context(7000, 2048, 8192).unwrap();
+        assert_eq!(n_ctx, 8192);
+        assert_eq!(answer, 1192);
+    }
+
+    #[test]
+    fn prompt_that_leaves_no_answer_room_is_rejected() {
+        assert!(plan_context(8000, 2048, 8192).is_err());
+    }
+
+    #[test]
+    fn generate_request_reads_cache_and_thread_limits() {
+        let json = r#"{"type":"generate","prompt":"p","kv_cache":"q8_0","max_threads":4}"#;
+        let Request::Generate { kv_cache, max_threads, .. } = serde_json::from_str(json).unwrap() else {
+            panic!("expected generate request");
+        };
+        assert_eq!(kv_cache.as_deref(), Some("q8_0"));
+        assert_eq!(max_threads, Some(4));
+
+        let json = r#"{"type":"generate","prompt":"p"}"#;
+        let Request::Generate { kv_cache, max_threads, .. } = serde_json::from_str(json).unwrap() else {
+            panic!("expected generate request");
+        };
+        assert_eq!((kv_cache, max_threads), (None, None));
+    }
 
     #[test]
     fn generate_request_defaults_penalties_when_omitted() {

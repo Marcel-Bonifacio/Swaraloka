@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import { getDownloadTotalMb } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import { describeSpeechModel } from '@/lib/speech-model';
 
 interface DownloadProgress {
   modelName: string;
@@ -271,6 +272,48 @@ export function useDownloadProgressToast() {
         cleanupDownload(modelName, 11000);
       }
     );
+
+    return () => {
+      unlistenProgress.then((fn) => fn());
+      unlistenComplete.then((fn) => fn());
+      unlistenError.then((fn) => fn());
+    };
+  }, [updateDownload, cleanupDownload]);
+
+  // Listen to Whisper download events (percentage only; size comes from the known catalog)
+  useEffect(() => {
+    const toastFor = (modelName: string, progress: number, status: DownloadProgress['status'], error?: string) => {
+      const { label, sizeMb } = describeSpeechModel('localWhisper', modelName);
+      return {
+        modelName,
+        displayName: label.startsWith('Whisper') ? label : `Whisper ${label}`,
+        progress,
+        downloadedMb: Math.round((sizeMb * progress) / 100),
+        totalMb: sizeMb,
+        speedMbps: 0,
+        status,
+        error,
+      } satisfies DownloadProgress;
+    };
+
+    const unlistenProgress = listen<{ modelName: string; progress: number }>(
+      'model-download-progress',
+      (event) => {
+        const { modelName, progress } = event.payload;
+        updateDownload(modelName, toastFor(modelName, progress, 'downloading'));
+      }
+    );
+    const unlistenComplete = listen<{ modelName: string }>('model-download-complete', (event) => {
+      const { modelName } = event.payload;
+      updateDownload(modelName, toastFor(modelName, 100, 'completed'));
+      cleanupDownload(modelName, 4000);
+    });
+    const unlistenError = listen<{ modelName: string; error: string }>('model-download-error', (event) => {
+      const { modelName, error } = event.payload;
+      if (/already in progress/i.test(error ?? '')) return;
+      updateDownload(modelName, toastFor(modelName, 0, 'error', categorizeError(error) || undefined));
+      cleanupDownload(modelName, 11000);
+    });
 
     return () => {
       unlistenProgress.then((fn) => fn());

@@ -40,6 +40,7 @@ pub mod api;
 pub mod audio;
 pub mod config;
 pub mod database;
+pub mod memory_tier;
 pub mod notifications;
 pub mod ollama;
 pub mod onboarding;
@@ -558,6 +559,9 @@ pub fn run() {
                 Err(_) => eprintln!("Swaraloka logging is unavailable or degraded."),
             }
 
+            // Load the memory tier before anything picks models or limits.
+            memory_tier::init(_app.handle());
+
             log::info!("Starting application...");
 
             #[cfg(target_os = "windows")]
@@ -798,6 +802,8 @@ pub fn run() {
             summary::summary_engine::commands::builtin_ai_get_available_summary_model,
             summary::summary_engine::commands::builtin_ai_get_recommended_model,
             openrouter::get_openrouter_models,
+            memory_tier::get_memory_tier,
+            memory_tier::set_memory_tier,
             audio::recording_preferences::get_recording_preferences,
             audio::recording_preferences::set_recording_preferences,
             audio::recording_preferences::get_default_recordings_folder_path,

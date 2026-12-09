@@ -261,3 +261,28 @@ describe('summary state restored when returning to a meeting', () => {
     expect(text()).toContain('Finished summary');
   });
 });
+
+describe('summary waiting for a recording to finish', () => {
+  test('shows the waiting state, then generates once the recording stops', async () => {
+    await show(response({ status: 'waiting' }));
+    expect(state.summaryStatus).toBe('waiting');
+    expect(timers.size).toBe(1);
+    getSummary = async () => response({ status: 'processing' });
+    await tick();
+    expect(state.summaryStatus).toBe('processing');
+    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' } });
+    await tick();
+    expect(state.summaryStatus).toBe('completed');
+    expect(timers.size).toBe(0);
+  });
+
+  test('time spent waiting does not count toward the time limit', async () => {
+    await show(response({ status: 'pending' }));
+    getSummary = async () => response({ status: 'waiting' });
+    // More polls than the limit allows for a running summary.
+    for (let i = 0; i < 250; i++) await tick();
+    expect(state.summaryStatus).toBe('waiting');
+    expect(state.summaryError).toBeNull();
+    expect(timers.size).toBe(1);
+  });
+});

@@ -160,7 +160,8 @@ export default function PageContent({
     const previous = previousSummaryStatusRef.current;
     previousSummaryStatusRef.current = status;
     if (previous === null || previous === status || userPickedTabRef.current) return;
-    const generating = status === 'processing' || status === 'summarizing' || status === 'regenerating';
+    const generating =
+      status === 'waiting' || status === 'processing' || status === 'summarizing' || status === 'regenerating';
     if (generating || status === 'completed') setActiveTab('summary');
   }, [summaryGeneration.summaryStatus]);
 
@@ -213,7 +214,7 @@ export default function PageContent({
         durationSeconds={durationSeconds}
         segmentCount={segmentCount}
         hasSummary={hasVisibleSummaryContent(meetingData.aiSummary)}
-        isSummaryGenerating={['processing', 'summarizing', 'regenerating'].includes(summaryGeneration.summaryStatus)}
+        isSummaryGenerating={['waiting', 'processing', 'summarizing', 'regenerating'].includes(summaryGeneration.summaryStatus)}
         activeTab={activeTab}
         onCopyTranscript={copyOperations.handleCopyTranscript}
         onCopySummary={copyOperations.handleCopySummary}

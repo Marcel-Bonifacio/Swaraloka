@@ -37,6 +37,9 @@ enum Request {
         repeat_penalty: Option<f32>,
         penalty_last_n: Option<i32>,
         stop_tokens: Option<Vec<String>>,
+        /// "q8_0" halves the helper's cache memory.
+        kv_cache: Option<String>,
+        max_threads: Option<i32>,
     },
 }
 
@@ -179,11 +182,14 @@ pub async fn generate_with_builtin(
     }
 
     // Prepare generation request with model-specific sampling parameters
+    // and the memory tier's limits. The helper sizes each context to the
+    // prompt, so `context_size` is only an upper bound.
     let sampling = model_def.sampling.sanitize_for_llama_helper();
+    let tier = crate::memory_tier::active_profile();
     let request = Request::Generate {
         prompt: formatted_prompt,
-        max_tokens: Some(models::DEFAULT_MAX_TOKENS),
-        context_size: Some(model_def.context_size),
+        max_tokens: Some(models::DEFAULT_MAX_TOKENS.min(tier.summary_max_output_tokens)),
+        context_size: Some(model_def.context_size.min(tier.summary_context_tokens)),
         model_path: Some(model_path.to_string_lossy().to_string()),
         temperature: Some(sampling.temperature),
         top_k: Some(sampling.top_k),
@@ -193,6 +199,8 @@ pub async fn generate_with_builtin(
         repeat_penalty: Some(sampling.repeat_penalty),
         penalty_last_n: Some(sampling.penalty_last_n),
         stop_tokens: Some(sampling.stop_tokens),
+        kv_cache: Some("q8_0".to_string()),
+        max_threads: tier.summary_max_threads,
     };
 
     let request_json = serde_json::to_string(&request)?;
@@ -243,6 +251,57 @@ pub async fn generate_with_builtin(
         }
         Response::Error { message } => Err(anyhow!("Sidecar error: {}", message)),
     }
+}
+
+/// Built-in summaries running now. A summary sends several requests (one per
+/// part of a long transcript), so the helper is idle only when no summary
+/// is running, not merely between two requests.
+static SUMMARIES_IN_PROGRESS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Marks a built-in summary as running until dropped.
+pub struct SummaryInProgress(());
+
+impl SummaryInProgress {
+    /// Take this before the first request of a summary.
+    pub fn begin() -> Self {
+        SUMMARIES_IN_PROGRESS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(())
+    }
+}
+
+impl Drop for SummaryInProgress {
+    fn drop(&mut self) {
+        SUMMARIES_IN_PROGRESS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Stop the summary helper if it is loaded but no summary is running, to free
+/// its memory (for example before a recording loads the speech model). A
+/// summary in progress is left alone. Returns true if a helper was stopped.
+pub async fn release_idle_summary_model() -> bool {
+    let manager = {
+        // A summary marks itself running before it takes the helper from this
+        // lock, so checking under the lock cannot strand a summary mid-way.
+        let mut global_manager = SIDECAR_MANAGER.lock().await;
+        let idle = SUMMARIES_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst) == 0
+            && global_manager
+                .as_ref()
+                .is_some_and(|manager| manager.active_requests() == 0);
+        if idle {
+            global_manager.take()
+        } else {
+            None
+        }
+    };
+    let Some(manager) = manager else {
+        return false;
+    };
+    log::info!("Releasing the idle summary model to free memory");
+    // Graceful: a request that raced in after the check still finishes.
+    if let Err(e) = manager.shutdown_gracefully().await {
+        log::warn!("Could not stop the idle summary helper: {}", e);
+    }
+    true
 }
 
 /// Shutdown the global sidecar (graceful cleanup)
@@ -317,6 +376,8 @@ mod tests {
             repeat_penalty: Some(1.05),
             penalty_last_n: Some(256),
             stop_tokens: Some(vec!["<end_of_turn>".to_string()]),
+            kv_cache: Some("q8_0".to_string()),
+            max_threads: Some(4),
         };
 
         let json = serde_json::to_string(&request).unwrap();
@@ -328,6 +389,8 @@ mod tests {
         assert!(json.contains("\"frequency_penalty\":0.0"));
         assert!(json.contains("\"repeat_penalty\":1.05"));
         assert!(json.contains("\"penalty_last_n\":256"));
+        assert!(json.contains("\"kv_cache\":\"q8_0\""));
+        assert!(json.contains("\"max_threads\":4"));
     }
 
     #[test]

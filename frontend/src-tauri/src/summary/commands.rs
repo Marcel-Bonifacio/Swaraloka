@@ -383,6 +383,11 @@ pub async fn api_get_summary<R: Runtime>(
             } else {
                 None
             };
+            if (status == "pending" || status == "processing")
+                && crate::summary::service::SummaryService::is_waiting_for_recording(&meeting_id)
+            {
+                status = "waiting".to_string();
+            }
             if status == "completed" && !data.as_ref().is_some_and(summary_is_renderable) {
                 status = "error".to_string();
                 error = Some(
