@@ -376,6 +376,8 @@ mod tests {
             repeat_penalty: Some(1.05),
             penalty_last_n: Some(256),
             stop_tokens: Some(vec!["<end_of_turn>".to_string()]),
+            kv_cache: Some("q8_0".to_string()),
+            max_threads: Some(4),
         };
 
         let json = serde_json::to_string(&request).unwrap();
@@ -387,6 +389,8 @@ mod tests {
         assert!(json.contains("\"frequency_penalty\":0.0"));
         assert!(json.contains("\"repeat_penalty\":1.05"));
         assert!(json.contains("\"penalty_last_n\":256"));
+        assert!(json.contains("\"kv_cache\":\"q8_0\""));
+        assert!(json.contains("\"max_threads\":4"));
     }
 
     #[test]
