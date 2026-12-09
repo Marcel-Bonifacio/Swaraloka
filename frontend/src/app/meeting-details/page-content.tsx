@@ -219,6 +219,7 @@ export default function PageContent({
         onCopyTranscript={copyOperations.handleCopyTranscript}
         onCopySummary={copyOperations.handleCopySummary}
         onOpenMeetingFolder={meetingOperations.handleOpenMeetingFolder}
+        loadExportContent={copyOperations.loadExportContent}
         onRefetchTranscripts={onRefetchTranscripts}
       />
       <MeetingDetailsSplitView

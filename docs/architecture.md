@@ -40,6 +40,7 @@ graph TD
 *   **Audio Engine:** Captures audio from the microphone and system, processes it, and prepares it for transcription.
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper or Parakeet) to transcribe the captured audio. It can be accelerated with a GPU.
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
+*   **Export:** A meeting can be saved as Markdown or Word, or printed (and saved as PDF from the print dialog), from the meeting's More menu. The UI builds one Markdown text; [export/](../frontend/src-tauri/src/export/) writes it as is or turns it into a .docx with the existing `zip` crate, and only after the user picks a location in the save dialog. PDF uses the system print dialog, so text in any script prints with the system's fonts.
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
 
 ## Frontend and Native Communication

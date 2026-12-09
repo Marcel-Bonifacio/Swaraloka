@@ -442,6 +442,15 @@ export function installTauriMock(): void {
       return { status: 'success', message: 'Transcript saved', meeting_id: id };
     },
     open_meeting_folder: () => null,
+    // Export: no save dialog in the browser. Nothing is written; the Markdown is logged.
+    api_export_meeting: ({ title, markdown, format }) => {
+      console.info('[mock] export', format, markdown);
+      return `/Users/you/Documents/${String(title || 'Meeting')}.${format === 'docx' ? 'docx' : 'md'}`;
+    },
+    api_print_window: () => {
+      window.print();
+      return null;
+    },
     open_external_url: () => null,
     open_recordings_folder: () => null,
     open_database_folder: () => null,

@@ -40,6 +40,7 @@ pub mod api;
 pub mod audio;
 pub mod config;
 pub mod database;
+pub mod export;
 pub mod memory_tier;
 pub mod notifications;
 pub mod ollama;
@@ -792,6 +793,9 @@ pub fn run() {
             summary::template_commands::api_list_templates,
             summary::template_commands::api_get_template_details,
             summary::template_commands::api_validate_template,
+            // Export commands
+            export::api_export_meeting,
+            export::api_print_window,
             // Built-in AI commands
             summary::summary_engine::commands::builtin_ai_list_models,
             summary::summary_engine::commands::builtin_ai_get_model_info,
