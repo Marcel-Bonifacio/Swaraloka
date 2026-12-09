@@ -61,6 +61,9 @@ pub fn extract_action_items(markdown: &str) -> Vec<ExtractedItem> {
             }
         } else if let Some((done, text)) = list_item(line) {
             columns = None;
+            if !text.chars().any(char::is_alphanumeric) {
+                continue;
+            }
             if let Some(item) = item_from_text(&text, done) {
                 items.push(item);
             }
@@ -72,7 +75,7 @@ pub fn extract_action_items(markdown: &str) -> Vec<ExtractedItem> {
 
     // The same task listed twice is one item.
     let mut seen = std::collections::HashSet::new();
-    items.retain(|item| seen.insert(item_key(&item.text)));
+    items.retain(|item| seen.insert((item_key(&item.text), item.owner.as_deref().map(item_key))));
     items
 }
 
@@ -100,20 +103,23 @@ fn heading(line: &str) -> Option<(usize, String)> {
 }
 
 fn is_action_heading(title: &str) -> bool {
-    let title = title.to_lowercase();
-    [
-        "action",
-        "next step",
-        "to-do",
-        "to do",
-        "todo",
-        "follow-up",
-        "follow up",
-        "followup",
-        "task",
-    ]
-    .iter()
-    .any(|word| title.contains(word))
+    let lower = title.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |options: &[&str]| words.iter().any(|w| options.contains(w));
+    let pair = |first: &str, second: &[&str]| {
+        words
+            .windows(2)
+            .any(|w| w[0] == first && second.contains(&w[1]))
+    };
+    // Whole words only: "Customer satisfaction" is not an action section.
+    has(&["action", "actions", "task", "tasks", "todo", "todos", "followup", "followups"])
+        || pair("next", &["step", "steps"])
+        || pair("follow", &["up", "ups"])
+        // "To do" only at the start, so "What to do about churn" does not count.
+        || (words.len() >= 2 && words[0] == "to" && matches!(words[1], "do" | "dos"))
 }
 
 fn table_cells(line: &str) -> Vec<String> {
@@ -232,7 +238,7 @@ fn item_from_text(raw: &str, done: bool) -> Option<ExtractedItem> {
             let tail = rest[end + 2..].trim_start();
             let after_separator = lead_separator(tail, rest[..end].trim_end().ends_with(':'));
             if let Some(tail) = after_separator {
-                if looks_like_name(lead) && !tail.is_empty() {
+                if looks_like_owner(lead) && !tail.is_empty() {
                     owner = field(&plain(lead));
                     text = tail.to_string();
                 }
@@ -244,8 +250,7 @@ fn item_from_text(raw: &str, done: bool) -> Option<ExtractedItem> {
     if text.ends_with(')') {
         if let Some(open) = text.rfind('(') {
             let inside = text[open + 1..text.len() - 1].trim();
-            let lower = inside.to_lowercase();
-            if let Some(position) = lower.find("due") {
+            if let Some(position) = find_due(inside) {
                 let before = inside[..position]
                     .trim()
                     .trim_end_matches([',', ';', '-', '–', '—'])
@@ -281,6 +286,35 @@ fn lead_separator(tail: &str, colon_inside: bool) -> Option<&str> {
         .iter()
         .find_map(|separator| tail.strip_prefix(separator))
         .map(str::trim_start)
+}
+
+/// Where a standalone "due" starts: not part of "overdue", and followed by a
+/// colon, a space or the end. Searched in the text itself, so the position is
+/// always on a character boundary.
+fn find_due(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    (0..bytes.len().saturating_sub(2)).find(|&at| {
+        bytes[at..at + 3].eq_ignore_ascii_case(b"due")
+            && !text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+            && text[at + 3..]
+                .chars()
+                .next()
+                .map_or(true, |c| c == ':' || c.is_whitespace())
+    })
+}
+
+/// A bold lead is taken as the owner only when every word starts with a
+/// capital, as names and team names do. "Finalize budget:" stays in the text.
+fn looks_like_owner(text: &str) -> bool {
+    looks_like_name(text)
+        && text.split_whitespace().all(|word| {
+            word.chars()
+                .next()
+                .is_some_and(|c| c.is_uppercase() || !c.is_alphabetic())
+        })
 }
 
 fn looks_like_name(text: &str) -> bool {
@@ -421,6 +455,45 @@ mod tests {
         assert_eq!(
             extract_action_items("**Action items:**\n- Call Dee\n\n### Other\n- Skip"),
             vec![item("Call Dee", None, None, false)]
+        );
+    }
+
+    #[test]
+    fn headings_and_due_dates_match_whole_words() {
+        for title in [
+            "Action Items",
+            "Next steps",
+            "To-dos",
+            "To do",
+            "TODO",
+            "Follow-ups",
+            "Follow up",
+            "Tasks for the team",
+            "Key actions",
+        ] {
+            assert!(is_action_heading(title), "{title}");
+        }
+        for title in [
+            "Customer satisfaction",
+            "Transactions",
+            "Multitasking",
+            "What to do about churn",
+            "Traction",
+            "Summary",
+        ] {
+            assert!(!is_action_heading(title), "{title}");
+        }
+        let md = "## Action items\n- Chase invoices (overdue since March)\n- Send invite (İlker İnan, due çarşamba)\n- Call Dee (DUE: Mon)\n- **Finalize budget:** Ana sends numbers\n- - -\n| Owner | Task |\n|---|---|\n| Ana | Send report |\n| Ben | Send report |\n";
+        assert_eq!(
+            extract_action_items(md),
+            vec![
+                item("Chase invoices (overdue since March)", None, None, false),
+                item("Send invite", Some("İlker İnan"), Some("çarşamba"), false),
+                item("Call Dee", None, Some("Mon"), false),
+                item("Finalize budget: Ana sends numbers", None, None, false),
+                item("Send report", Some("Ana"), None, false),
+                item("Send report", Some("Ben"), None, false),
+            ]
         );
     }
 

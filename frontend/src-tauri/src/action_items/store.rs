@@ -44,23 +44,33 @@ pub async fn sync_from_summaries(pool: &SqlitePool) -> Result<usize, sqlx::Error
     let changed = sqlx::query(
         "SELECT sp.meeting_id, CAST(sp.updated_at AS TEXT) AS stamp, sp.result
          FROM summary_processes sp
+         JOIN meetings m ON m.id = sp.meeting_id
          LEFT JOIN action_item_sync s ON s.meeting_id = sp.meeting_id
-         WHERE sp.result IS NOT NULL
+         WHERE sp.result IS NOT NULL AND sp.updated_at IS NOT NULL
            AND (s.summary_updated_at IS NULL OR s.summary_updated_at <> CAST(sp.updated_at AS TEXT))",
     )
     .fetch_all(pool)
     .await?;
 
+    let mut read = 0;
     for row in &changed {
-        let meeting_id: String = row.get("meeting_id");
-        let stamp: String = row.get("stamp");
-        let result: String = row.get("result");
+        let (Ok(meeting_id), Ok(stamp), Ok(result)) = (
+            row.try_get::<String, _>("meeting_id"),
+            row.try_get::<String, _>("stamp"),
+            row.try_get::<String, _>("result"),
+        ) else {
+            continue;
+        };
         let extracted = summary_markdown(&result)
             .map(|markdown| extract_action_items(&markdown))
             .unwrap_or_default();
-        apply_summary_items(pool, &meeting_id, &stamp, &extracted).await?;
+        // One meeting that can't be saved must not stop the others.
+        match apply_summary_items(pool, &meeting_id, &stamp, &extracted).await {
+            Ok(()) => read += 1,
+            Err(e) => log::warn!("Couldn't save action items for {}: {}", meeting_id, e),
+        }
     }
-    Ok(changed.len())
+    Ok(read)
 }
 
 /// Makes a meeting's summary items match `extracted`. Items the summary still
@@ -87,7 +97,7 @@ async fn apply_summary_items(
         .collect();
 
     for (position, item) in extracted.iter().enumerate() {
-        let key = item_key(&item.text);
+        let key = source_key(item);
         if let Some(id) = by_key.remove(&key) {
             sqlx::query("UPDATE action_items SET position = ? WHERE id = ?")
                 .bind(position as i64)
@@ -133,6 +143,15 @@ async fn apply_summary_items(
     .execute(&mut *tx)
     .await?;
     tx.commit().await
+}
+
+/// What tells one summary item from another: its text, and its owner when it
+/// has one (the same task can be listed for two people).
+fn source_key(item: &ExtractedItem) -> String {
+    match &item.owner {
+        Some(owner) => format!("{}\u{1f}{}", item_key(&item.text), item_key(owner)),
+        None => item_key(&item.text),
+    }
 }
 
 const SELECT_ITEM: &str = "SELECT a.id, a.meeting_id, m.title AS meeting_title,
@@ -303,13 +322,6 @@ pub async fn remove(pool: &SqlitePool, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// How many items are still open.
-pub async fn open_count(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT COUNT(*) FROM action_items WHERE done = 0 AND dismissed = 0")
-        .fetch_one(pool)
-        .await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,7 +402,6 @@ mod tests {
             vec!["Share recording"]
         );
         assert_eq!(list(&pool, None, Some("m1")).await.unwrap().len(), 2);
-        assert_eq!(open_count(&pool).await.unwrap(), 2);
     }
 
     #[tokio::test]
@@ -464,6 +475,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[tokio::test]
+    async fn a_summary_without_its_meeting_is_skipped() {
+        let pool = test_pool().await;
+        add_meeting(&pool, "m1", "Weekly sync", "2026-12-01T10:00:00Z").await;
+        set_summary(&pool, "m1", "## Action items\n- Draft notes", "t1").await;
+        // A summary row left behind by an older database, with no meeting.
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&pool)
+            .await
+            .unwrap();
+        set_summary(&pool, "gone", "## Action items\n- Lost item", "t1").await;
+        sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(sync_from_summaries(&pool).await.unwrap(), 1);
+        assert_eq!(
+            texts(&list(&pool, None, None).await.unwrap()),
+            vec!["Draft notes"]
+        );
     }
 
     #[tokio::test]

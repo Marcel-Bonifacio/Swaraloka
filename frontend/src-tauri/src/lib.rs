@@ -795,7 +795,6 @@ pub fn run() {
             summary::template_commands::api_validate_template,
             // Action items
             action_items::api_list_action_items,
-            action_items::api_count_open_action_items,
             action_items::api_add_action_item,
             action_items::api_set_action_item_done,
             action_items::api_edit_action_item,

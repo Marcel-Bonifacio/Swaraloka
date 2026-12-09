@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Check, ListChecks } from 'lucide-react';
@@ -34,12 +34,17 @@ function Tick({ checked, label, onChange }: { checked: boolean; label: string; o
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={clsx(
-        'mt-0.5 inline-flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-colors duration-150 ease-out',
-        checked ? 'border-brand bg-brand text-on-brand' : 'border-muted/60 hover:border-ink',
-      )}
+      className="group -m-[3px] inline-flex size-6 shrink-0 items-center justify-center rounded-full"
     >
-      {checked && <Check className="size-3" strokeWidth={3} aria-hidden="true" />}
+      {/* The button is 24px to be easy to hit; the circle drawn inside it is 18px. */}
+      <span
+        className={clsx(
+          'inline-flex size-[18px] items-center justify-center rounded-full border transition-colors duration-150 ease-out',
+          checked ? 'border-brand bg-brand text-on-brand' : 'border-muted/60 group-hover:border-ink',
+        )}
+      >
+        {checked && <Check className="size-3" strokeWidth={3} aria-hidden="true" />}
+      </span>
     </button>
   );
 }
@@ -153,10 +158,15 @@ export default function ActionsPage() {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ActionItem | null>(null);
 
+  // Only the latest request may fill the list: the first one reads every summary and can be slow.
+  const latestLoad = useRef(0);
   const load = useCallback(async (which: ActionStatus) => {
+    const request = ++latestLoad.current;
     try {
-      setItems(await invoke<ActionItem[]>('api_list_action_items', { status: which, meetingId: null }));
+      const loaded = await invoke<ActionItem[]>('api_list_action_items', { status: which, meetingId: null });
+      if (request === latestLoad.current) setItems(loaded);
     } catch (error) {
+      if (request !== latestLoad.current) return;
       setItems([]);
       toast.error("Couldn't load action items.", { description: errorText(error) });
     }

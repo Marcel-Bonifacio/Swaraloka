@@ -34,13 +34,6 @@ pub async fn api_list_action_items(
 }
 
 #[tauri::command]
-pub async fn api_count_open_action_items(state: tauri::State<'_, AppState>) -> Result<i64, String> {
-    store::open_count(state.db_manager.pool())
-        .await
-        .map_err(|e| format!("Couldn't count action items: {}", e))
-}
-
-#[tauri::command]
 pub async fn api_add_action_item(
     state: tauri::State<'_, AppState>,
     meeting_id: Option<String>,

@@ -456,7 +456,6 @@ export function installTauriMock(): void {
         .filter((i) => (status === 'all' ? true : i.done === (status === 'done')))
         .filter((i) => !meetingId || i.meeting_id === meetingId)
         .map((i) => ({ ...i })),
-    api_count_open_action_items: () => actionItems.filter((i) => !i.done).length,
     api_add_action_item: ({ meetingId, text, owner, due }) => {
       const item = {
         id: `action-${Date.now()}`,
