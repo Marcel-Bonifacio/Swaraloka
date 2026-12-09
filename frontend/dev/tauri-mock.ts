@@ -130,6 +130,38 @@ function parseFlags() {
   };
 }
 
+interface MockTemplate {
+  name: string;
+  description: string;
+  sections: { title: string; instruction: string; format: string; item_format?: string }[];
+}
+
+const BUILTIN_TEMPLATES: Record<string, MockTemplate> = {
+  standard_meeting: {
+    name: 'Standard Meeting Notes',
+    description: 'A standard template for general meetings, focusing on key outcomes and actions.',
+    sections: [
+      { title: 'Summary', instruction: 'Provide a brief, one-paragraph executive summary of the entire meeting.', format: 'paragraph' },
+      { title: 'Key Decisions', instruction: 'List the most important decisions made during the meeting.', format: 'list' },
+      {
+        title: 'Action Items',
+        instruction: 'List all assigned tasks with their owners and due date.',
+        format: 'list',
+        item_format: '| **Owner** | Task | Due |\n| --- | --- | --- |',
+      },
+    ],
+  },
+  daily_standup: {
+    name: 'Daily Standup',
+    description: 'Yesterday, today and blockers for each person.',
+    sections: [
+      { title: 'Yesterday', instruction: 'What each person finished.', format: 'list' },
+      { title: 'Today', instruction: 'What each person plans to do.', format: 'list' },
+      { title: 'Blockers', instruction: 'Anything stopping progress.', format: 'list' },
+    ],
+  },
+};
+
 export function installTauriMock(): void {
   const w = window as any;
   if (w.__TAURI_INTERNALS__?.invoke) return;
@@ -158,6 +190,10 @@ export function installTauriMock(): void {
   };
 
   // ---------------------------------------------------------------- synthetic state
+  const templates: Record<string, MockTemplate> = structuredClone(BUILTIN_TEMPLATES);
+  const customTemplates = new Set<string>();
+  const templateKind = (id: string) => ({ custom: customTemplates.has(id), builtin: id in BUILTIN_TEMPLATES });
+
   const meetings: MockMeeting[] = [
     makeMeeting('mock-1', 'Weekly product sync', 1 * HOUR, 60, true),
     makeMeeting('mock-2', 'Design review: onboarding flow', 3 * HOUR, 24, false),
@@ -449,10 +485,30 @@ export function installTauriMock(): void {
     open_parakeet_models_folder: () => null,
 
     // Summaries
-    api_list_templates: () => [
-      { id: 'standard_meeting', name: 'Standard meeting', description: 'Summary, decisions and action items' },
-      { id: 'daily_standup', name: 'Daily standup', description: 'Yesterday, today, blockers' },
-    ],
+    api_list_templates: () =>
+      Object.entries(templates).map(([id, t]) => ({ id, name: t.name, description: t.description, ...templateKind(id) })),
+    api_get_template: ({ templateId }) => {
+      const t = templates[String(templateId)];
+      if (!t) throw `Template '${templateId}' not found`;
+      return { id: templateId, ...structuredClone(t), ...templateKind(String(templateId)) };
+    },
+    api_save_template: ({ templateId, template }) => {
+      const t = template as MockTemplate;
+      const base = t.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'template';
+      let id = templateId ? String(templateId) : base;
+      if (!templateId) for (let n = 2; templates[id]; n++) id = `${base}_${n}`;
+      templates[id] = structuredClone(t);
+      customTemplates.add(id);
+      return { id, name: t.name, description: t.description, ...templateKind(id) };
+    },
+    api_delete_template: ({ templateId }) => {
+      const id = String(templateId);
+      if (!customTemplates.has(id)) throw 'Only templates you made or edited can be deleted';
+      customTemplates.delete(id);
+      if (BUILTIN_TEMPLATES[id]) templates[id] = structuredClone(BUILTIN_TEMPLATES[id]);
+      else delete templates[id];
+      return null;
+    },
     api_get_summary: ({ meetingId }) => {
       const m = findMeeting(meetingId);
       if (!m) return { status: 'idle', meetingName: null, meeting_id: meetingId, start: null, end: null, data: null, error: null };

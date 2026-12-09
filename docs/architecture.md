@@ -41,6 +41,7 @@ graph TD
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper or Parakeet) to transcribe the captured audio. It can be accelerated with a GPU.
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
+*   **Summary templates:** A template lists the sections a summary is written in. Built-in templates ship with the app; people make and edit their own in Settings > Summary, saved as JSON in the app data folder (see the [templates README](../frontend/src-tauri/templates/README.md)). Template ids become file names, so they are limited to ASCII letters, digits, `_` and `-`.
 
 ## Frontend and Native Communication
 
