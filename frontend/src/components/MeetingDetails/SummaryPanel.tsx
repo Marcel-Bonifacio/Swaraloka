@@ -28,7 +28,7 @@ import {
 } from '@/lib/summary-language-preferences';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
-type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
+type SummaryStatus = 'idle' | 'waiting' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 
 const PROVIDER_LABELS: Record<string, string> = {
   ollama: 'Ollama',
@@ -227,7 +227,11 @@ export function SummaryPanel({
     onOpenModelSettings?.(() => setSettingsDialogOpen(true));
   }, [onOpenModelSettings]);
 
-  const isSummaryLoading = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
+  const isSummaryLoading =
+    summaryStatus === 'waiting' ||
+    summaryStatus === 'processing' ||
+    summaryStatus === 'summarizing' ||
+    summaryStatus === 'regenerating';
   const hasSummary = hasVisibleSummaryContent(aiSummary);
   const hasTranscripts = transcripts.length > 0;
   const hasModel = modelConfig.provider !== null && modelConfig.model !== null;
@@ -456,8 +460,19 @@ export function SummaryPanel({
 
       {isSummaryLoading ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-16 text-center" role="status">
-          <p className="text-headline text-ink">Writing summary…</p>
-          <Progress className="w-48" label="Writing summary" />
+          {summaryStatus === 'waiting' ? (
+            <>
+              <p className="text-headline text-ink">Waiting for the recording to finish</p>
+              <p className="max-w-xs text-small text-muted">
+                The summary starts on its own when the recording stops.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-headline text-ink">Writing summary…</p>
+              <Progress className="w-48" label="Writing summary" />
+            </>
+          )}
         </div>
       ) : !hasSummary ? (
         <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto">

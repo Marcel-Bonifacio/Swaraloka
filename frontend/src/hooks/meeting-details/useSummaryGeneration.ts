@@ -53,10 +53,11 @@ async function resolveSummaryLanguage(
   }
 }
 
-type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
+type SummaryStatus = 'idle' | 'waiting' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 
 function restoredSummaryStatus(response?: SummaryProcessResponse | null): SummaryStatus {
   if (!response) return 'idle';
+  if (response.status === 'waiting') return 'waiting';
   if (response.status === 'pending' || response.status === 'processing') return 'processing';
   if (response.status === 'error' || response.status === 'failed') return 'error';
   if (parseSummaryContent(response.data)) return 'completed';
@@ -108,6 +109,8 @@ export function useSummaryGeneration({
 
   const getSummaryStatusMessage = useCallback((status: SummaryStatus) => {
     switch (status) {
+      case 'waiting':
+        return 'Waiting for the recording to finish…';
       case 'processing':
         return 'Reading the transcript…';
       case 'summarizing':
@@ -145,6 +148,15 @@ export function useSummaryGeneration({
     isRegeneration: boolean,
   ) => {
     if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
+      return;
+    }
+    // A summary on this computer waits while a recording runs, so the two never share memory.
+    if (pollingResult.status === 'waiting') {
+      setSummaryStatus('waiting');
+      return;
+    }
+    if (pollingResult.status === 'pending' || pollingResult.status === 'processing') {
+      setSummaryStatus((prev) => (prev === 'waiting' ? (isRegeneration ? 'regenerating' : 'processing') : prev));
       return;
     }
     if (pollingResult.status === 'cancelled') {
@@ -262,7 +274,7 @@ export function useSummaryGeneration({
     setSummaryError(status === 'error'
       ? initialSummary.error || "Couldn't create the summary."
       : null);
-    if (status !== 'processing' || !initialSummary.start) return;
+    if ((status !== 'processing' && status !== 'waiting') || !initialSummary.start) return;
 
     const generationId = ++generationIdRef.current;
     activeProcessIdRef.current = initialSummary.start;

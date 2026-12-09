@@ -456,6 +456,12 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         ));
     }
 
+    // The speech model and a local summary model are never both in memory:
+    // release an idle summary model (a summary in progress keeps running).
+    tauri::async_runtime::spawn(
+        crate::summary::summary_engine::client::release_idle_summary_model(),
+    );
+
     // Validate that transcription models are available before starting recording
     info!("🔍 Validating transcription model availability before starting recording...");
     if let Err(validation_error) = transcription::validate_transcription_model_ready(&app).await {
@@ -683,6 +689,12 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
             RecordingStartError::TranscriptionRuntime(error),
         ));
     }
+
+    // The speech model and a local summary model are never both in memory:
+    // release an idle summary model (a summary in progress keeps running).
+    tauri::async_runtime::spawn(
+        crate::summary::summary_engine::client::release_idle_summary_model(),
+    );
 
     // Validate that transcription models are available before starting recording
     info!("🔍 Validating transcription model availability before starting recording...");

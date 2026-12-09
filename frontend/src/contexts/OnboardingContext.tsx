@@ -4,15 +4,25 @@ import { listen } from '@tauri-apps/api/event';
 import type { PermissionStatus, OnboardingPermissions } from '@/types/onboarding';
 import { resolveOnboardingSummaryModelStatus } from '@/lib/onboarding-summary-model';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import {
+  DEFAULT_SPEECH_MODEL,
+  downloadSpeechModel,
+  isSpeechModelDownloading,
+  isSpeechModelReady,
+  loadTierSpeechModel,
+  retrySpeechModelDownload,
+  speechDownloadEvents,
+  type SpeechModel,
+} from '@/lib/speech-model';
 
-const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
-const PARAKEET_DOWNLOAD_KEY = `parakeet:${PARAKEET_MODEL}`;
+const speechDownloadKey = (choice: SpeechModel) => `speech:${choice.provider}:${choice.model}`;
 
 interface OnboardingStatus {
   version: string;
   completed: boolean;
   current_step: number;
   model_status: {
+    /** Speech model status. The key predates Whisper support and is kept for saved files. */
     parakeet: string;
     summary: string;
     selected_summary_model?: string;
@@ -27,7 +37,7 @@ interface SummaryModelProgressInfo {
   speedMbps: number;
 }
 
-interface ParakeetProgressInfo {
+interface SpeechModelProgressInfo {
   percent: number;
   downloadedMb: number;
   totalMb: number;
@@ -36,9 +46,11 @@ interface ParakeetProgressInfo {
 
 interface OnboardingContextType {
   currentStep: number;
-  parakeetDownloaded: boolean;
-  parakeetProgress: number;
-  parakeetProgressInfo: ParakeetProgressInfo;
+  /** Speech model for this machine's memory tier. */
+  speechModel: SpeechModel;
+  speechModelDownloaded: boolean;
+  speechModelProgress: number;
+  speechModelProgressInfo: SpeechModelProgressInfo;
   summaryModelDownloaded: boolean;
   summaryModelProgress: number;
   summaryModelProgressInfo: SummaryModelProgressInfo;
@@ -54,7 +66,7 @@ interface OnboardingContextType {
   goNext: () => void;
   goPrevious: () => void;
   // Setters
-  setParakeetDownloaded: (value: boolean) => void;
+  setSpeechModelDownloaded: (value: boolean) => void;
   setSummaryModelDownloaded: (value: boolean) => void;
   setSelectedSummaryModel: (value: string) => void;
   setDatabaseExists: (value: boolean) => void;
@@ -62,11 +74,11 @@ interface OnboardingContextType {
   setPermissionsSkipped: (skipped: boolean) => void;
   completeOnboarding: () => Promise<void>;
   startBackgroundDownloads: (options: StartBackgroundDownloadsOptions) => Promise<void>;
-  retryParakeetDownload: () => Promise<void>;
+  retrySpeechModelDownload: () => Promise<void>;
 }
 
 interface StartBackgroundDownloadsOptions {
-  includeParakeet: boolean;
+  includeSpeechModel: boolean;
   includeSummary: boolean;
   summaryModel?: string;
 }
@@ -76,9 +88,12 @@ const OnboardingContext = createContext<OnboardingContextType | undefined>(undef
 export function OnboardingProvider({ children }: { children: React.ReactNode }) {
   const [currentStep, setCurrentStep] = useState(1);
   const [completed, setCompleted] = useState(false);
-  const [parakeetDownloaded, setParakeetDownloaded] = useState(false);
-  const [parakeetProgress, setParakeetProgress] = useState(0);
-  const [parakeetProgressInfo, setParakeetProgressInfo] = useState<ParakeetProgressInfo>({
+  const [speechModel, setSpeechModel] = useState<SpeechModel>(DEFAULT_SPEECH_MODEL);
+  // Event listeners are registered once, so they read the model from a ref.
+  const speechModelRef = useRef<SpeechModel>(DEFAULT_SPEECH_MODEL);
+  const [speechModelDownloaded, setSpeechModelDownloaded] = useState(false);
+  const [speechModelProgress, setSpeechModelProgress] = useState(0);
+  const [speechModelProgressInfo, setSpeechModelProgressInfo] = useState<SpeechModelProgressInfo>({
     percent: 0,
     downloadedMb: 0,
     totalMb: 0,
@@ -244,67 +259,73 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     return () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
-  }, [currentStep, parakeetDownloaded, summaryModelDownloaded, completed]);
+  }, [currentStep, speechModelDownloaded, summaryModelDownloaded, completed]);
 
-  // Listen to Parakeet download progress
+  // Listen to speech model download progress (Parakeet and Whisper report differently)
   useEffect(() => {
-    const unlisten = listen<ParakeetDownloadProgressEvent>(
-      'parakeet-model-download-progress',
-      (event) => {
-        const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
-        if (modelName !== PARAKEET_MODEL) return;
+    const isCurrent = (provider: SpeechModel['provider'], modelName: string) =>
+      speechModelRef.current.provider === provider && speechModelRef.current.model === modelName;
 
+    const markCancelled = () => {
+      setIsBackgroundDownloading(false);
+      setSpeechModelDownloaded(false);
+      setSpeechModelProgress(0);
+      setSpeechModelProgressInfo({ percent: 0, downloadedMb: 0, totalMb: 0, speedMbps: 0 });
+    };
+    const markComplete = () => {
+      setSpeechModelDownloaded(true);
+      setSpeechModelProgress(100);
+    };
+
+    const parakeet = speechDownloadEvents('parakeet');
+    const whisper = speechDownloadEvents('localWhisper');
+    const unlisteners = [
+      listen<ParakeetDownloadProgressEvent>(parakeet.progress, (event) => {
+        const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
+        if (!isCurrent('parakeet', modelName)) return;
         if (status === 'cancelled') {
-          setIsBackgroundDownloading(false);
-          setParakeetDownloaded(false);
-          setParakeetProgress(0);
-          setParakeetProgressInfo({
-            percent: 0,
-            downloadedMb: 0,
-            totalMb: 0,
-            speedMbps: 0,
-          });
+          markCancelled();
           return;
         }
-
-        setParakeetProgress(progress);
-        setParakeetProgressInfo({
+        setSpeechModelProgress(progress);
+        setSpeechModelProgressInfo({
           percent: progress,
           downloadedMb: downloaded_mb ?? 0,
           totalMb: total_mb ?? 0,
           speedMbps: speed_mbps ?? 0,
         });
-        if (status === 'completed') {
-          setParakeetDownloaded(true);
-        }
-      }
-    );
-
-    const unlistenComplete = listen<{ modelName: string }>(
-      'parakeet-model-download-complete',
-      (event) => {
-        const { modelName } = event.payload;
-        if (modelName === PARAKEET_MODEL) {
-          setParakeetDownloaded(true);
-          setParakeetProgress(100);
-        }
-      }
-    );
-
-    const unlistenError = listen<{ modelName: string; error: string }>(
-      'parakeet-model-download-error',
-      (event) => {
-        const { modelName } = event.payload;
-        if (modelName === PARAKEET_MODEL) {
-          console.error('Parakeet download error:', event.payload.error);
-        }
-      }
-    );
+        if (status === 'completed') setSpeechModelDownloaded(true);
+      }),
+      listen<{ modelName: string; progress: number }>(whisper.progress, (event) => {
+        const { modelName, progress } = event.payload;
+        if (!isCurrent('localWhisper', modelName)) return;
+        // Whisper reports a percentage only; estimate megabytes from the known size.
+        const totalMb = speechModelRef.current.sizeMb;
+        setSpeechModelProgress(progress);
+        setSpeechModelProgressInfo({
+          percent: progress,
+          downloadedMb: Math.round((totalMb * progress) / 100),
+          totalMb,
+          speedMbps: 0,
+        });
+      }),
+      ...(['parakeet', 'localWhisper'] as const).flatMap((provider) => {
+        const events = speechDownloadEvents(provider);
+        return [
+          listen<{ modelName: string }>(events.complete, (event) => {
+            if (isCurrent(provider, event.payload.modelName)) markComplete();
+          }),
+          listen<{ modelName: string; error: string }>(events.error, (event) => {
+            if (isCurrent(provider, event.payload.modelName)) {
+              console.error('Speech model download error:', event.payload.error);
+            }
+          }),
+        ];
+      }),
+    ];
 
     return () => {
-      unlisten.then(fn => fn());
-      unlistenComplete.then(fn => fn());
-      unlistenError.then(fn => fn());
+      unlisteners.forEach((unlisten) => unlisten.then((fn) => fn()));
     };
   }, []);
 
@@ -354,6 +375,10 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
   const loadOnboardingStatus = async () => {
     try {
+      const choice = await loadTierSpeechModel();
+      speechModelRef.current = choice;
+      setSpeechModel(choice);
+
       const status = await invoke<OnboardingStatus | null>('get_onboarding_status');
       if (status) {
         console.log('[OnboardingContext] Loaded saved status:', status);
@@ -361,7 +386,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         if (status.completed) {
           setCurrentStep(status.current_step);
           setCompleted(true);
-          setParakeetDownloaded(status.model_status.parakeet === 'downloaded');
+          setSpeechModelDownloaded(status.model_status.parakeet === 'downloaded');
           setSummaryModelDownloaded(status.model_status.summary === 'downloaded');
           if (status.model_status.selected_summary_model) {
             setSelectedSummaryModel(status.model_status.selected_summary_model);
@@ -375,7 +400,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
         setCurrentStep(verifiedStatus.currentStep);
         setCompleted(verifiedStatus.completed);
-        setParakeetDownloaded(verifiedStatus.parakeetDownloaded);
+        setSpeechModelDownloaded(verifiedStatus.speechModelDownloaded);
         setSummaryModelDownloaded(verifiedStatus.summaryModelDownloaded);
         if (verifiedStatus.selectedSummaryModel) {
           setSelectedSummaryModel(verifiedStatus.selectedSummaryModel);
@@ -395,18 +420,17 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
   // Verify that models actually exist on disk, not just trust saved JSON
   const verifyModelStatus = async (savedStatus: OnboardingStatus) => {
-    let parakeetDownloaded = false;
+    let speechModelDownloaded = false;
     let summaryModelDownloaded = false;
     let selectedSummaryModel = '';
 
-    // Verify Parakeet model exists on disk
+    // Verify the tier's speech model exists on disk
     try {
-      await invoke('parakeet_init');
-      parakeetDownloaded = await invoke<boolean>('parakeet_has_available_models');
-      console.log('[OnboardingContext] Parakeet verified on disk:', parakeetDownloaded);
+      speechModelDownloaded = await isSpeechModelReady(speechModelRef.current);
+      console.log('[OnboardingContext] Speech model verified on disk:', speechModelDownloaded);
     } catch (error) {
-      console.warn('[OnboardingContext] Failed to verify Parakeet:', error);
-      parakeetDownloaded = false;
+      console.warn('[OnboardingContext] Failed to verify the speech model:', error);
+      speechModelDownloaded = false;
     }
 
     // Verify the selected/recommended Summary model exists on disk.
@@ -447,7 +471,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     return {
       currentStep,
       completed,
-      parakeetDownloaded,
+      speechModelDownloaded,
       summaryModelDownloaded,
       selectedSummaryModel,
     };
@@ -469,7 +493,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           completed: completed,
           current_step: currentStep,
           model_status: {
-            parakeet: parakeetDownloaded ? 'downloaded' : 'not_downloaded',
+            parakeet: speechModelDownloaded ? 'downloaded' : 'not_downloaded',
             summary: summaryModelDownloaded ? 'downloaded' : 'not_downloaded',
             selected_summary_model: selectedSummaryModel || undefined,
           },
@@ -525,22 +549,25 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
   // Start background downloads for models.
   const startBackgroundDownloads = async ({
-    includeParakeet,
+    includeSpeechModel,
     includeSummary,
     summaryModel,
   }: StartBackgroundDownloadsOptions) => {
     console.log('[OnboardingContext] Starting background downloads:', {
-      includeParakeet,
+      includeSpeechModel,
       includeSummary,
       summaryModel,
     });
 
     try {
-      const shouldStartParakeet =
-        includeParakeet && !parakeetDownloaded && !activeDownloadsRef.current.has(PARAKEET_DOWNLOAD_KEY);
+      const speechChoice = speechModelRef.current;
+      const shouldStartSpeechModel =
+        includeSpeechModel &&
+        !speechModelDownloaded &&
+        !activeDownloadsRef.current.has(speechDownloadKey(speechChoice));
       const shouldStartSummary = includeSummary && !summaryModelDownloaded && !!summaryModel;
 
-      if (!shouldStartParakeet && !shouldStartSummary) {
+      if (!shouldStartSpeechModel && !shouldStartSummary) {
         if (includeSummary && !summaryModelDownloaded && !summaryModel) {
           console.warn('[OnboardingContext] Summary Model download skipped until recommendation is loaded');
         }
@@ -549,12 +576,12 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
       setIsBackgroundDownloading(true);
 
-      // Start Parakeet download first (speech recognition - always required)
-      if (shouldStartParakeet) {
-        console.log('[OnboardingContext] Starting Parakeet download');
-        trackDownload(PARAKEET_DOWNLOAD_KEY, () =>
-          invoke('parakeet_download_model', { modelName: PARAKEET_MODEL })
-        ).catch(err => console.error('[OnboardingContext] Parakeet download failed:', err));
+      // Start the speech model download first (always required)
+      if (shouldStartSpeechModel) {
+        console.log('[OnboardingContext] Starting speech model download:', speechChoice.model);
+        trackDownload(speechDownloadKey(speechChoice), () => downloadSpeechModel(speechChoice)).catch(
+          (err) => console.error('[OnboardingContext] Speech model download failed:', err),
+        );
       }
 
       // Start selected Summary Model download immediately so completion cannot race the request.
@@ -571,28 +598,24 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   // Check if any models are currently downloading (for re-entry)
   const checkActiveDownloads = async () => {
     try {
-      const models = await invoke<any[]>('parakeet_get_available_models');
-      const isDownloading = models.some(m => m.status && (typeof m.status === 'object' ? 'Downloading' in m.status : m.status === 'Downloading'));
-      
+      const isDownloading = await isSpeechModelDownloading(speechModelRef.current);
+
       if (isDownloading) {
         console.log('[OnboardingContext] Detected active background downloads on mount');
         setIsBackgroundDownloading(true);
       }
-      
-      // Also check for Built-in AI downloads if possible (though less critical as Parakeet is the main blocker)
       
     } catch (error) {
       console.warn('[OnboardingContext] Failed to check active downloads:', error);
     }
   };
 
-  const retryParakeetDownload = async () => {
-    if (activeDownloadsRef.current.has(PARAKEET_DOWNLOAD_KEY)) return;
-    console.log('[OnboardingContext] Retrying Parakeet download');
+  const retrySpeechModel = async () => {
+    const choice = speechModelRef.current;
+    if (activeDownloadsRef.current.has(speechDownloadKey(choice))) return;
+    console.log('[OnboardingContext] Retrying speech model download');
     try {
-      await trackDownload(PARAKEET_DOWNLOAD_KEY, () =>
-        invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL })
-      );
+      await trackDownload(speechDownloadKey(choice), () => retrySpeechModelDownload(choice));
     } catch (error) {
       console.error('[OnboardingContext] Retry failed:', error);
       throw error;
@@ -630,9 +653,10 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     <OnboardingContext.Provider
       value={{
         currentStep,
-        parakeetDownloaded,
-        parakeetProgress,
-        parakeetProgressInfo,
+        speechModel,
+        speechModelDownloaded,
+        speechModelProgress,
+        speechModelProgressInfo,
         summaryModelDownloaded,
         summaryModelProgress,
         summaryModelProgressInfo,
@@ -645,7 +669,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         goToStep,
         goNext,
         goPrevious,
-        setParakeetDownloaded,
+        setSpeechModelDownloaded,
         setSummaryModelDownloaded,
         setSelectedSummaryModel,
         setDatabaseExists,
@@ -653,7 +677,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         setPermissionsSkipped,
         completeOnboarding,
         startBackgroundDownloads,
-        retryParakeetDownload,
+        retrySpeechModelDownload: retrySpeechModel,
       }}
     >
       {children}

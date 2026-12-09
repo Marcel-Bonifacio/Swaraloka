@@ -440,6 +440,11 @@ impl SidecarManager {
         }
     }
 
+    /// Number of requests being generated right now.
+    pub fn active_requests(&self) -> usize {
+        self.active_request_count.load(Ordering::SeqCst)
+    }
+
     /// Gracefully shutdown the sidecar
     /// Waits for active requests to complete before killing the process
     pub async fn shutdown_gracefully(&self) -> Result<()> {

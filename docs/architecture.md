@@ -76,3 +76,30 @@ For audio changes, start in the relevant subsystem:
 Local speech recognition is implemented through the Whisper and Parakeet providers under [audio/transcription/](../frontend/src-tauri/src/audio/transcription/). Whisper model discovery, downloads, loading, and cached context are managed by [whisper_engine.rs](../frontend/src-tauri/src/whisper_engine/whisper_engine.rs).
 
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Use the current initialization and loading code as the source of truth rather than hardcoding storage paths or assuming runtime GPU fallback. See the [build instructions](BUILDING.md) and [GPU acceleration guide](GPU_ACCELERATION.md) for platform setup.
+
+## Memory Tiers
+
+[memory_tier.rs](../frontend/src-tauri/src/memory_tier.rs) picks a tier from total RAM on first run: under 12 GB is **Lite**, under 22 GB is **Standard**, and anything larger is **Max**. The user can choose a tier under Settings > General; the choice is saved in `memory_tier.json` through the store plugin.
+
+| | Lite | Standard | Max |
+| --- | --- | --- | --- |
+| Memory target | about 2 GB | about 4 GB | about 8 GB |
+| Speech model | Whisper small (q5_1) | Parakeet TDT 0.6B v3 (int8) | Whisper large-v3-turbo (q5_0) |
+| Summary model | Qwen 3.5 2B | Qwen 3.5 4B | Qwen 3.5 4B |
+| Summary context, at most | 8,192 tokens | 8,192 tokens | 16,384 tokens |
+| Summary answer, at most | 2,048 tokens | 2,048 tokens | 4,096 tokens |
+| Summary model after use | released at once | kept for 5 minutes | kept for 5 minutes |
+
+On x86 CPUs without AVX2, Standard uses Whisper small, because Parakeet's runtime needs AVX2.
+
+The tier sets which models onboarding downloads and how much memory the built-in summary model may use. Changing the tier in Settings changes the limits at once; the tier's models are offered, and each is switched only after it has downloaded.
+
+Peak memory stays near the target because the speech model and a local summary model are never loaded together:
+
+* Stopping a recording unloads the speech model before the recording flag clears.
+* A summary that runs on this computer (built-in or Ollama) waits while a recording runs. The summary status reads `waiting` until then.
+* Starting a recording releases an idle summary model.
+
+`llama-helper` sizes each summary context to the prompt and answer, up to the tier's limit, rather than reserving the full window. It reads the prompt in 512-token batches and stores its cache at 8-bit precision (q8_0), falling back to 16-bit where the GPU backend does not support it. Long transcripts are split so that each part fits the tier's context.
+
+A live memory watchdog, GPU memory detection, and builds for older Windows CPUs are planned for later M1 work.

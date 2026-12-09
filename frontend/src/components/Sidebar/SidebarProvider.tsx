@@ -238,6 +238,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
         if (current !== entry || result.start !== processId) {
           return;
         }
+        // Time spent waiting for a recording to finish does not count toward the time limit.
+        if (result.status === 'waiting') pollCount -= 1;
         await onUpdate(result);
         if (summaryPollsRef.current.get(meetingId) !== entry) return;
         if (

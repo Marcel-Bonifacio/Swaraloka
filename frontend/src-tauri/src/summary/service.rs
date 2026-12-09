@@ -14,7 +14,7 @@ use crate::utils::url_origin_for_log;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -29,6 +29,22 @@ static METADATA_CACHE: LazyLock<ModelMetadataCache> =
 struct RegisteredCancellation {
     started_at: DateTime<Utc>,
     token: CancellationToken,
+}
+
+/// Local summaries waiting for a recording to finish, by meeting and start.
+static WAITING_FOR_RECORDING: LazyLock<Mutex<HashSet<(String, DateTime<Utc>)>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Removes a meeting from `WAITING_FOR_RECORDING` when dropped.
+struct WaitingMark(String, DateTime<Utc>);
+
+impl Drop for WaitingMark {
+    fn drop(&mut self) {
+        WAITING_FOR_RECORDING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&(std::mem::take(&mut self.0), self.1));
+    }
 }
 
 static CANCELLATION_REGISTRY: LazyLock<Arc<Mutex<HashMap<String, RegisteredCancellation>>>> =
@@ -236,6 +252,45 @@ impl SummaryService {
         token
     }
 
+    /// True while a local summary for this meeting waits for a recording.
+    pub fn is_waiting_for_recording(meeting_id: &str) -> bool {
+        WAITING_FOR_RECORDING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .any(|(id, _)| id == meeting_id)
+    }
+
+    /// Local summary models and the speech model must not be in memory at
+    /// the same time, so a local summary waits until no recording is running.
+    /// The recording flag clears only after the speech model is unloaded.
+    /// Returns false if the summary was cancelled while waiting.
+    async fn wait_while_recording(
+        meeting_id: &str,
+        started_at: DateTime<Utc>,
+        cancellation_token: &CancellationToken,
+    ) -> bool {
+        if !crate::audio::recording_commands::is_recording().await {
+            return true;
+        }
+        info!("Summary for {} waits for the recording to finish", meeting_id);
+        WAITING_FOR_RECORDING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert((meeting_id.to_string(), started_at));
+        let _mark = WaitingMark(meeting_id.to_string(), started_at);
+        loop {
+            tokio::select! {
+                _ = cancellation_token.cancelled() => return false,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+            if !crate::audio::recording_commands::is_recording().await {
+                info!("Recording finished; starting summary for {}", meeting_id);
+                return true;
+            }
+        }
+    }
+
     /// Cancels only the active generation identified by `started_at`.
     pub fn cancel_summary(meeting_id: &str, started_at: DateTime<Utc>) -> bool {
         let registry = CANCELLATION_REGISTRY
@@ -360,6 +415,24 @@ impl SummaryService {
             }
         };
 
+        let runs_locally = matches!(provider, LLMProvider::BuiltInAI | LLMProvider::Ollama);
+        if runs_locally
+            && !Self::wait_while_recording(&meeting_id, started_at, &cancellation_token).await
+        {
+            match SummaryProcessesRepository::update_process_cancelled(&pool, &meeting_id, started_at)
+                .await
+            {
+                Ok(_) => info!("Summary cancelled while waiting for meeting_id: {}", meeting_id),
+                Err(e) => error!("Failed to mark waiting summary cancelled for {}: {}", meeting_id, e),
+            }
+            Self::cleanup_cancellation_token(&meeting_id, started_at);
+            return;
+        }
+        // Keeps a recording start from releasing the built-in model between
+        // two parts of this summary. Dropped on every return path.
+        let builtin_in_progress = (provider == LLMProvider::BuiltInAI)
+            .then(crate::summary::summary_engine::client::SummaryInProgress::begin);
+
         // Validate and setup api_key, Flexible for Ollama, BuiltInAI, and CustomOpenAI
         let api_key = if provider == LLMProvider::Ollama || provider == LLMProvider::BuiltInAI || provider == LLMProvider::CustomOpenAI {
             // These providers don't require API keys from the standard database column
@@ -461,11 +534,13 @@ impl SummaryService {
 
             match model {
                 Ok(model_def) => {
-                    // Reserve 300 tokens for prompt overhead
-                    let optimal = model_def.context_size.saturating_sub(300) as usize;
+                    let tier = crate::memory_tier::active_profile();
+                    let optimal = builtin_chunk_tokens(model_def.context_size, &tier);
                     info!(
-                        "✓ Using BuiltInAI context size: {} tokens (chunk size: {})",
-                        model_def.context_size, optimal
+                        "✓ Using BuiltInAI context of {} tokens for the {:?} tier (chunk size: {})",
+                        model_def.context_size.min(tier.summary_context_tokens),
+                        tier.tier,
+                        optimal
                     );
                     optimal
                 }
@@ -647,6 +722,13 @@ impl SummaryService {
             }
         }
         Self::cleanup_cancellation_token(&meeting_id, started_at);
+        drop(builtin_in_progress);
+
+        if provider == LLMProvider::BuiltInAI
+            && crate::memory_tier::active_profile().release_summary_model_after_use
+        {
+            crate::summary::summary_engine::client::release_idle_summary_model().await;
+        }
     }
 
     /// Updates the summary process status to failed with error message
@@ -689,6 +771,15 @@ impl SummaryService {
     }
 
 
+}
+
+
+/// Transcript tokens per chunk for the built-in model: the tier's context,
+/// minus room for the answer and 300 tokens of instructions.
+fn builtin_chunk_tokens(model_context: u32, tier: &crate::memory_tier::TierProfile) -> usize {
+    let context = model_context.min(tier.summary_context_tokens);
+    let answer = tier.summary_max_output_tokens.max(0) as u32;
+    context.saturating_sub(answer).saturating_sub(300).max(1_000) as usize
 }
 
 #[cfg(test)]
