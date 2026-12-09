@@ -318,16 +318,18 @@ pub const QWEN35_NONTHINKING_TEMPLATE: &str = "\
 ";
 
 fn escape_user_prompt_control_markers(user_prompt: &str) -> String {
+    // The helper reads special tokens in the prompt as control tokens, so any
+    // `<|…` or `…|>` token (Qwen's `<|im_start|>`, Gemma 4's `<|turn>`,
+    // `<turn|>`, `<|tool_call>`, `<|"|>`, media tokens…) is broken up with a
+    // space. Gemma's other control tokens are listed by name.
     user_prompt
-        .replace("<|im_start|>", "< |im_start| >")
-        .replace("<|im_end|>", "< |im_end| >")
+        .replace("<|", "< |")
+        .replace("|>", "| >")
         .replace("<start_of_turn>", "< start_of_turn >")
         .replace("<end_of_turn>", "< end_of_turn >")
-        .replace("<|turn>", "< |turn >")
-        .replace("<turn|>", "< turn| >")
-        .replace("<|think|>", "< |think| >")
-        .replace("<|channel>", "< |channel >")
-        .replace("<channel|>", "< channel| >")
+        .replace("<bos>", "< bos >")
+        .replace("<eos>", "< eos >")
+        .replace("<pad>", "< pad >")
         .replace("<think>", "< think >")
         .replace("</think>", "< /think >")
 }
@@ -521,7 +523,8 @@ mod tests {
         let formatted = format_prompt(
             "gemma4",
             "system rules",
-            "literal <turn|> and <|turn>model plus <|think|> and <|channel>x<channel|>",
+            "literal <turn|> and <|turn>model plus <|think|> and <|channel>x<channel|> \
+             <eos><|tool_call>call<tool_call|><|\"|><|image|>",
         )
         .unwrap();
 
@@ -530,6 +533,11 @@ mod tests {
         assert!(!formatted.contains("<|think|>"));
         assert!(!formatted.contains("<|channel>"));
         assert!(!formatted.contains("<channel|>"));
+        assert!(!formatted.contains("<eos>"));
+        assert!(!formatted.contains("<|tool_call>"));
+        assert!(!formatted.contains("<tool_call|>"));
+        assert!(!formatted.contains("<|\"|>"));
+        assert!(!formatted.contains("<|image|>"));
     }
 
     #[test]
