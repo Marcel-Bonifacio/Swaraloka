@@ -22,6 +22,22 @@ export function useCopyOperations({
   summaryRef,
 }: UseCopyOperationsProps) {
 
+  // Loads ALL transcripts (not just the loaded pages). Throws when loading fails.
+  const loadAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
+    const firstPage = (await invokeTauri('api_get_meeting_transcripts', {
+      meetingId,
+      limit: 1,
+      offset: 0,
+    })) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
+    if (firstPage.total_count === 0) return [];
+    const allData = (await invokeTauri('api_get_meeting_transcripts', {
+      meetingId,
+      limit: firstPage.total_count,
+      offset: 0,
+    })) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
+    return allData.transcripts;
+  }, []);
+
   // Helper function to fetch ALL transcripts for copying (not just paginated data)
   const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
     try {
@@ -111,14 +127,18 @@ export function useCopyOperations({
     return markdown;
   }, [aiSummary, summaryRef]);
 
-  // Everything Export needs: the whole transcript (not only the loaded pages) and the summary.
-  const loadExportContent = useCallback(async () => {
-    const [transcript, summaryMarkdown] = await Promise.all([
-      fetchAllTranscripts(meeting.id),
-      hasVisibleSummaryContent(aiSummary) ? currentSummaryMarkdown() : Promise.resolve(''),
-    ]);
-    return { transcript, summaryMarkdown };
-  }, [meeting.id, aiSummary, fetchAllTranscripts, currentSummaryMarkdown]);
+  // What Export needs: the whole transcript (not only the loaded pages) and/or the summary.
+  // Errors reach the caller, so a failed load never exports an empty transcript.
+  const loadExportContent = useCallback(
+    async (parts: { summary: boolean; transcript: boolean }) => {
+      const [transcript, summaryMarkdown] = await Promise.all([
+        parts.transcript ? loadAllTranscripts(meeting.id) : Promise.resolve([]),
+        parts.summary && hasVisibleSummaryContent(aiSummary) ? currentSummaryMarkdown() : Promise.resolve(''),
+      ]);
+      return { transcript, summaryMarkdown };
+    },
+    [meeting.id, aiSummary, loadAllTranscripts, currentSummaryMarkdown],
+  );
 
   // Copy summary to clipboard
   const handleCopySummary = useCallback(async () => {

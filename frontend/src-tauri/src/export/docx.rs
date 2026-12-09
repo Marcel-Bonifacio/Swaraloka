@@ -159,7 +159,12 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
 fn heading(line: &str) -> Option<Block> {
     let level = line.chars().take_while(|&c| c == '#').count();
     if (1..=6).contains(&level) && line[level..].starts_with(' ') {
-        let text = line[level..].trim().trim_end_matches('#').trim();
+        let mut text = line[level..].trim();
+        // A closing run of # counts only after a space: "Sync on C#" keeps its #.
+        let without_closing = text.trim_end_matches('#');
+        if without_closing.is_empty() || without_closing.ends_with(' ') {
+            text = without_closing.trim_end();
+        }
         Some(Block::Heading(level.min(3) as u8, text.to_string()))
     } else {
         None
@@ -310,15 +315,16 @@ fn runs_xml(text: &str, force_bold: bool) -> String {
     inline_runs(text)
         .into_iter()
         .map(|run| {
+            // Word expects rStyle first, then b, then i.
             let mut props = String::new();
+            if run.code {
+                props.push_str(r#"<w:rStyle w:val="CodeChar"/>"#);
+            }
             if run.bold || force_bold {
                 props.push_str("<w:b/>");
             }
             if run.italic {
                 props.push_str("<w:i/>");
-            }
-            if run.code {
-                props.push_str(r#"<w:rStyle w:val="CodeChar"/>"#);
             }
             let props = if props.is_empty() {
                 String::new()
@@ -567,5 +573,23 @@ mod tests {
         assert!(xml.contains("会议 记录, ümlaut"));
         assert!(!xml.contains('\u{0007}'));
         assert!(xml.contains(r#"<w:pStyle w:val="Heading1"/>"#));
+    }
+
+    #[test]
+    fn headings_keep_a_hash_that_is_part_of_the_text() {
+        assert_eq!(
+            parse_blocks("# Sync on C#"),
+            vec![Block::Heading(1, "Sync on C#".into())]
+        );
+        assert_eq!(
+            parse_blocks("## Notes ##"),
+            vec![Block::Heading(2, "Notes".into())]
+        );
+    }
+
+    #[test]
+    fn code_style_comes_before_bold_and_italic() {
+        let xml = runs_xml("`API`", true);
+        assert!(xml.contains(r#"<w:rPr><w:rStyle w:val="CodeChar"/><w:b/></w:rPr>"#));
     }
 }

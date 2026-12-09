@@ -44,7 +44,7 @@ export interface ExportDialogProps {
   hasSummary: boolean;
   hasTranscript: boolean;
   /** Loads the full summary and transcript (the page may show only part of the transcript). */
-  loadContent: () => Promise<ExportContent>;
+  loadContent: (parts: { summary: boolean; transcript: boolean }) => Promise<ExportContent>;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -93,7 +93,7 @@ export function ExportDialog({
     if (problem || busy) return;
     setBusy(true);
     try {
-      const content = await loadContent();
+      const content = await loadContent({ summary: wantsSummary, transcript: wantsTranscript });
       const markdown = buildMeetingMarkdown({
         title,
         date,

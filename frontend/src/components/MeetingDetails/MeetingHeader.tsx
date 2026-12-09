@@ -57,7 +57,7 @@ export interface MeetingHeaderProps {
   onOpenMeetingFolder: () => Promise<void>;
   onRefetchTranscripts?: () => Promise<void>;
   /** Loads the full summary and transcript for Export. */
-  loadExportContent: () => Promise<ExportContent>;
+  loadExportContent: (parts: { summary: boolean; transcript: boolean }) => Promise<ExportContent>;
 }
 
 /**

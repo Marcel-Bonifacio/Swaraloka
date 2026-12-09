@@ -88,7 +88,7 @@ function transcriptLine(line: ExportTranscriptLine): string {
 }
 
 export function buildMeetingMarkdown(input: MeetingExportInput): string {
-  const title = input.title.replace(/\s+/g, ' ').trim() || 'Untitled';
+  const title = escapeMarkdownText(input.title) || 'Untitled';
   const parts = [`# ${title}`];
   const meta = [input.date, input.duration].filter((v): v is string => !!v?.trim());
   if (meta.length) parts.push(meta.join(' · '));

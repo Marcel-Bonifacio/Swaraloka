@@ -57,6 +57,12 @@ describe('meeting export', () => {
     );
   });
 
+  test('titles are text, not markup', () => {
+    expect(buildMeetingMarkdown({ title: '__init__ <draft> on C#' }).split('\n')[0]).toBe(
+      '# \\_\\_init\\_\\_ \\<draft\\> on C#',
+    );
+  });
+
   test('parts that are left out are not written', () => {
     expect(buildMeetingMarkdown({ title: '', summaryMarkdown: 'Only this.' })).toBe(
       '# Untitled\n\n## Summary\n\nOnly this.\n',

@@ -76,8 +76,21 @@ pub async fn api_export_meeting<R: Runtime>(
     let mut path = picked
         .into_path()
         .map_err(|e| format!("Couldn't use that location: {}", e))?;
-    if path.extension().is_none() {
-        path.set_extension(extension);
+    let has_extension = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension));
+    if !has_extension {
+        // Some save dialogs (GTK on Linux) don't add the extension. Add it, but
+        // never overwrite a file the dialog didn't ask about.
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{}", extension));
+        path.set_file_name(name);
+        if path.exists() {
+            return Err(format!(
+                "A file named \"{}\" already exists. Choose another name.",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
     }
     std::fs::write(&path, contents).map_err(|e| {
         warn!("Export write failed: {}", e);
