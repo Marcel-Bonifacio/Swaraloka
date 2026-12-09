@@ -41,6 +41,7 @@ graph TD
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper or Parakeet) to transcribe the captured audio. It can be accelerated with a GPU.
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
+*   **Webhooks:** [webhooks/](../frontend/src-tauri/src/webhooks/) sends a signed `POST` to addresses the user added in Settings when a summary is saved. None exist by default. Deliveries run in a background task after the summary is stored, go to `https://` addresses only (or to this computer), do not follow redirects, and include the summary text only when the user turned that on. See [WEBHOOKS.md](WEBHOOKS.md).
 
 ## Frontend and Native Communication
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentType } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Captions, FileText, HardDrive, Info, Mic, Settings as SettingsIcon } from 'lucide-react';
+import { Captions, FileText, HardDrive, Info, Mic, Settings as SettingsIcon, Webhook } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Link, useSearchParams } from '@/lib/navigation';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
@@ -11,11 +11,12 @@ import { BetaSettings } from '@/components/BetaSettings';
 import { MemorySettings } from '@/components/MemorySettings';
 import { LanguageSelection } from '@/components/LanguageSelection';
 import { About } from '@/components/About';
+import { WebhookSettings } from '@/components/WebhookSettings';
 import { SettingsSection } from '@/components/molecules/settings-section';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 
-export type SettingsTabId = 'general' | 'recording' | 'transcription' | 'summary' | 'storage' | 'about';
+export type SettingsTabId = 'general' | 'recording' | 'transcription' | 'summary' | 'storage' | 'integrations' | 'about';
 
 const TABS: { id: SettingsTabId; label: string; icon: ComponentType<{ className?: string }> }[] = [
   { id: 'general', label: 'General', icon: SettingsIcon },
@@ -23,6 +24,7 @@ const TABS: { id: SettingsTabId; label: string; icon: ComponentType<{ className?
   { id: 'transcription', label: 'Transcription', icon: Captions },
   { id: 'summary', label: 'Summary', icon: FileText },
   { id: 'storage', label: 'Storage', icon: HardDrive },
+  { id: 'integrations', label: 'Integrations', icon: Webhook },
   { id: 'about', label: 'About', icon: Info },
 ];
 
@@ -169,6 +171,7 @@ export default function SettingsPage() {
           {activeTab === 'transcription' && <TranscriptionTab />}
           {activeTab === 'summary' && <SummaryModelSettings />}
           {activeTab === 'storage' && <StorageLocationsSettings />}
+          {activeTab === 'integrations' && <WebhookSettings />}
           {activeTab === 'about' && <About />}
         </section>
       </div>

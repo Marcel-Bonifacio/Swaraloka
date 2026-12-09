@@ -20,7 +20,8 @@ Swaraloka only connects to the internet in these cases:
 
 1. **Model downloads you start.** When you download a transcription or summary model, the app fetches it from the model's host (for example Hugging Face). That host sees an ordinary download request from your computer.
 2. **Summary providers you configure.** If you choose a cloud provider for summaries (for example OpenAI, Anthropic, Groq, OpenRouter or a custom OpenAI-compatible endpoint), the transcript text you summarise and your prompt are sent to that provider, using the API key you entered. That provider's own privacy policy applies to that data. If you use a local model or an Ollama server on your own machine, nothing leaves your computer.
-3. **Links you open.** Links in the app (such as documentation or issue pages) open in your web browser.
+3. **Webhooks you add.** If you add a webhook in Settings, the app sends a short message to that address each time a summary is ready: the meeting's id, title and date, plus the summary text only if you turn that on for the webhook. No webhooks exist until you add one. See [docs/WEBHOOKS.md](docs/WEBHOOKS.md).
+4. **Links you open.** Links in the app (such as documentation or issue pages) open in your web browser.
 
 Audio recordings are never uploaded by Swaraloka.
 

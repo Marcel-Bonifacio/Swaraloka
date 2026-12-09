@@ -51,6 +51,7 @@ pub mod openrouter;
 pub mod parakeet_engine;
 pub mod state;
 pub mod summary;
+pub mod webhooks;
 pub mod tray;
 pub mod utils;
 pub mod whisper_engine;
@@ -792,6 +793,13 @@ pub fn run() {
             summary::template_commands::api_list_templates,
             summary::template_commands::api_get_template_details,
             summary::template_commands::api_validate_template,
+            // Webhooks
+            webhooks::api_list_webhooks,
+            webhooks::api_add_webhook,
+            webhooks::api_update_webhook,
+            webhooks::api_delete_webhook,
+            webhooks::api_get_webhook_secret,
+            webhooks::api_test_webhook,
             // Built-in AI commands
             summary::summary_engine::commands::builtin_ai_list_models,
             summary::summary_engine::commands::builtin_ai_get_model_info,
