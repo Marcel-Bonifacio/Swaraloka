@@ -41,6 +41,7 @@ graph TD
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper or Parakeet) to transcribe the captured audio. It can be accelerated with a GPU.
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
+*   **Command line and MCP server:** [swaraloka-cli/](../swaraloka-cli/) is a separate program that opens the app's database for reading only. It lists and searches meetings, prints summaries, transcripts and action items, and serves the same as MCP tools over standard input and output. See [CLI.md](CLI.md).
 
 ## Frontend and Native Communication
 
