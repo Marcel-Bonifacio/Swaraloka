@@ -27,6 +27,7 @@ The name comes from Sanskrit: *swara* (voice, tone) and *loka* (world, place).
 - **Imports recordings.** Transcribe an existing MP4, M4A, WAV, MP3, FLAC, OGG, AAC, MKV, WebM or WMA file, or re-transcribe a meeting with another model or language.
 - **Keeps a searchable library.** Meetings live in a local SQLite database and can be searched by transcript text.
 - **Recovers interrupted recordings.** Audio is saved in checkpoints, so a crash or power cut does not lose the meeting.
+- **Forgets on a schedule.** Delete meetings or only their recordings after a time you choose, encrypt the meetings database with a key kept in the Keychain or Windows Credential Manager, and see a log of deletions, summaries and setting changes.
 
 ## How it works
 

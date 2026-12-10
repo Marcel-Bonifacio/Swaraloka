@@ -175,6 +175,14 @@ pub async fn builtin_ai_download_model<R: Runtime>(
                     "status": "completed"
                 }),
             );
+            crate::privacy::note(
+                &app,
+                crate::privacy::activity::Actor::You,
+                "model.downloaded",
+                None,
+                serde_json::json!({ "kind": "summary", "model": model_name }),
+            )
+            .await;
             Ok(())
         },
         Err(e) => {

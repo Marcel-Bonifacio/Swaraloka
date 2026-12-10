@@ -385,6 +385,7 @@ The application will be built with Metal GPU acceleration automatically.
 - **pnpm:** Install version 9.15.9 with `npm install -g pnpm@9.15.9`.
 - **Visual Studio Build Tools:** Install the "Desktop development with C++" workload from the Visual Studio Installer.
 - **CMake:** Download and install from [cmake.org](https://cmake.org/download/).
+- **Perl:** Install [Strawberry Perl](https://strawberryperl.com/). The build compiles OpenSSL from source for meeting encryption (SQLCipher), and OpenSSL's build scripts need Perl. GitHub's Windows runners already have it.
 
 ### 2. Build and Run
 

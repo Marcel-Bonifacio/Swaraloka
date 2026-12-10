@@ -318,6 +318,13 @@ pub async fn api_save_model_config<R: Runtime>(
         ollama_endpoint.is_some()
     );
     let pool = state.db_manager.pool();
+    let before = SettingsRepository::get_model_config(pool).await.ok().flatten();
+    let key_before = match api_key.as_deref() {
+        Some(key) if !key.is_empty() && provider != "custom-openai" => {
+            SettingsRepository::get_api_key(pool, &provider).await.ok().flatten()
+        }
+        _ => None,
+    };
 
     if let Err(e) = SettingsRepository::save_model_config(
         pool,
@@ -340,7 +347,19 @@ pub async fn api_save_model_config<R: Runtime>(
                 log_error!("❌ Failed to save API key: {}", e);
                 return Err(e.to_string());
             }
+            if key_before.as_deref() != Some(key.as_str()) {
+                note_setting(pool, "key.saved", serde_json::json!({ "use": "summaries", "provider": provider })).await;
+            }
         }
+    }
+
+    if before.as_ref().map(|b| (b.provider.as_str(), b.model.as_str())) != Some((provider.as_str(), model.as_str())) {
+        note_setting(
+            pool,
+            "provider.changed",
+            serde_json::json!({ "use": "summaries", "provider": provider, "model": model }),
+        )
+        .await;
     }
 
     // Trigger graceful shutdown of built-in AI sidecar if it's running
@@ -447,6 +466,11 @@ pub async fn api_save_transcript_config<R: Runtime>(
         model
     );
     let pool = state.db_manager.pool();
+    let before = SettingsRepository::get_transcript_config(pool).await.ok().flatten();
+    let key_before = match api_key.as_deref() {
+        Some(key) if !key.is_empty() => SettingsRepository::get_transcript_api_key(pool, &provider).await.ok().flatten(),
+        _ => None,
+    };
 
     if let Err(e) = SettingsRepository::save_transcript_config(pool, &provider, &model).await {
         log_error!("Failed to save transcript config: {}", e);
@@ -461,7 +485,18 @@ pub async fn api_save_transcript_config<R: Runtime>(
                 log_error!("Failed to save transcript API key: {}", e);
                 return Err(e.to_string());
             }
+            if key_before.as_deref() != Some(key.as_str()) {
+                note_setting(pool, "key.saved", serde_json::json!({ "use": "transcription", "provider": provider })).await;
+            }
         }
+    }
+    if before.as_ref().map(|b| (b.provider.as_str(), b.model.as_str())) != Some((provider.as_str(), model.as_str())) {
+        note_setting(
+            pool,
+            "provider.changed",
+            serde_json::json!({ "use": "transcription", "provider": provider, "model": model }),
+        )
+        .await;
     }
 
     log_info!("Successfully saved transcript configuration.");
@@ -514,6 +549,12 @@ pub async fn api_delete_api_key<R: Runtime>(
     match SettingsRepository::delete_api_key(&state.db_manager.pool(), &provider).await {
         Ok(_) => {
             log_info!("Successfully deleted API key for provider '{}'.", &provider);
+            note_setting(
+                state.db_manager.pool(),
+                "key.removed",
+                serde_json::json!({ "use": "summaries", "provider": provider }),
+            )
+            .await;
             Ok(())
         }
         Err(e) => {
@@ -542,7 +583,8 @@ pub async fn api_delete_meeting<R: Runtime>(
 
     let pool = state.db_manager.pool();
 
-    match MeetingsRepository::delete_meeting(pool, &meeting_id).await {
+    // Removes the recording and other files Swaraloka wrote for the meeting too.
+    match crate::privacy::delete_meeting(pool, &meeting_id, crate::privacy::activity::Actor::You, "deleted").await {
         Ok(true) => {
             log_info!("Successfully deleted meeting {}", meeting_id);
             Ok(serde_json::json!({
@@ -1118,4 +1160,9 @@ mod external_url_tests {
             assert!(parse_external_url(raw).is_err(), "accepted {raw:?}");
         }
     }
+}
+
+/// Adds a settings change to the activity log. Never pass keys or meeting content here.
+async fn note_setting(pool: &sqlx::SqlitePool, action: &str, details: serde_json::Value) {
+    crate::privacy::activity::note(pool, crate::privacy::activity::Actor::You, action, None, details).await;
 }

@@ -10,7 +10,9 @@ pub struct DatabaseManager {
 }
 
 impl DatabaseManager {
-    pub async fn new(tauri_db_path: &str, backend_db_path: &str) -> Result<Self> {
+    /// Opens the meetings database. `encrypt` says whether it should be encrypted (`None`:
+    /// leave it as it is); an unencrypted database is encrypted (or the reverse) first.
+    pub async fn new(tauri_db_path: &str, backend_db_path: &str, encrypt: Option<bool>) -> Result<Self> {
         if let Some(parent_dir) = Path::new(tauri_db_path).parent() {
             if !parent_dir.exists() {
                 fs::create_dir_all(parent_dir).map_err(|e| sqlx::Error::Io(e))?;
@@ -31,7 +33,14 @@ impl DatabaseManager {
             }
         }
 
-        let pool = SqlitePool::connect(tauri_db_path).await?;
+        let key = crate::privacy::encryption::prepare(Path::new(tauri_db_path), encrypt)
+            .await
+            .map_err(|e| sqlx::Error::Configuration(e.into()))?;
+        let pool = SqlitePool::connect_with(crate::privacy::encryption::options(
+            Path::new(tauri_db_path),
+            key.as_deref(),
+        ))
+        .await?;
 
         if let Err(e) = sqlx::migrate!("./migrations").run(&pool).await {
             // Close before returning so a failed import can delete the files
@@ -39,6 +48,7 @@ impl DatabaseManager {
             pool.close().await;
             return Err(e.into());
         }
+        crate::privacy::note_encryption_change(&pool).await;
 
         Ok(DatabaseManager { pool })
     }
@@ -73,10 +83,11 @@ impl DatabaseManager {
         let shm_path = app_data_dir.join("meeting_minutes.sqlite-shm");
 
         log::info!("Tauri DB path: {}", tauri_db_path);
+        let encrypt = crate::privacy::load(app_handle).encrypt_meetings;
         log::info!("Legacy backend DB path: {}", backend_db_path);
 
         // Try to open database with defensive WAL handling
-        match Self::new(&tauri_db_path, &backend_db_path).await {
+        match Self::new(&tauri_db_path, &backend_db_path, encrypt).await {
             Ok(db_manager) => {
                 log::info!("Database opened successfully");
                 Ok(db_manager)
@@ -104,7 +115,7 @@ impl DatabaseManager {
 
                     // Retry connection without WAL files
                     log::info!("Retrying database connection after WAL cleanup...");
-                    match Self::new(&tauri_db_path, &backend_db_path).await {
+                    match Self::new(&tauri_db_path, &backend_db_path, encrypt).await {
                         Ok(db_manager) => {
                             log::info!("Database opened successfully after WAL recovery");
                             Ok(db_manager)

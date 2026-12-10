@@ -49,6 +49,7 @@ pub mod anthropic;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
+pub mod privacy;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -668,10 +669,25 @@ pub fn run() {
             // }
 
             // Initialize database (handles first launch detection and conditional setup)
-            tauri::async_runtime::block_on(async {
+            let opened = tauri::async_runtime::block_on(async {
                 database::setup::initialize_database_on_startup(&_app.handle()).await
-            })
-            .expect("Failed to initialize database");
+            });
+            if let Err(error) = opened {
+                // An encrypted database whose key can't be read: say why and quit, instead of
+                // crashing on every launch with no explanation.
+                let Some(message) = privacy::encryption::open_error() else {
+                    panic!("Failed to initialize database: {error}");
+                };
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                let handle = _app.handle().clone();
+                _app.dialog()
+                    .message(message)
+                    .title("Swaraloka can't open your meetings")
+                    .kind(MessageDialogKind::Error)
+                    .show(move |_| handle.exit(1));
+                return Ok(());
+            }
+            privacy::start_sweeps(_app.handle().clone());
 
             // Initialize bundled templates directory for dynamic template discovery
             log::info!("Initializing bundled templates directory...");
@@ -804,6 +820,14 @@ pub fn run() {
             openrouter::get_openrouter_models,
             memory_tier::get_memory_tier,
             memory_tier::set_memory_tier,
+            privacy::privacy_get_settings,
+            privacy::privacy_preview_retention,
+            privacy::privacy_set_retention,
+            privacy::privacy_set_encryption,
+            privacy::privacy_restart,
+            privacy::privacy_list_activity,
+            privacy::privacy_check_activity,
+            privacy::privacy_export_activity,
             audio::recording_preferences::get_recording_preferences,
             audio::recording_preferences::set_recording_preferences,
             audio::recording_preferences::get_default_recordings_folder_path,
