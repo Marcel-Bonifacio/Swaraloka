@@ -23,6 +23,22 @@ export function useCopyOperations({
   summaryRef,
 }: UseCopyOperationsProps) {
 
+  // Loads ALL transcripts (not just the loaded pages). Throws when loading fails.
+  const loadAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
+    const firstPage = (await invokeTauri('api_get_meeting_transcripts', {
+      meetingId,
+      limit: 1,
+      offset: 0,
+    })) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
+    if (firstPage.total_count === 0) return [];
+    const allData = (await invokeTauri('api_get_meeting_transcripts', {
+      meetingId,
+      limit: firstPage.total_count,
+      offset: 0,
+    })) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
+    return allData.transcripts;
+  }, []);
+
   // Helper function to fetch ALL transcripts for copying (not just paginated data)
   const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
     try {
@@ -100,6 +116,31 @@ export function useCopyOperations({
     }
   }, [meeting, meetingTitle, fetchAllTranscripts]);
 
+  // The summary as Markdown: what the summary view shows (unsaved edits included), else the stored one.
+  const currentSummaryMarkdown = useCallback(async (): Promise<string> => {
+    let markdown = '';
+    if (summaryRef.current?.getMarkdown) {
+      markdown = await summaryRef.current.getMarkdown();
+    }
+    if (!markdown.trim() && aiSummary) {
+      markdown = summaryToMarkdown(aiSummary);
+    }
+    return markdown;
+  }, [aiSummary, summaryRef]);
+
+  // What Export needs: the whole transcript (not only the loaded pages) and/or the summary.
+  // Errors reach the caller, so a failed load never exports an empty transcript.
+  const loadExportContent = useCallback(
+    async (parts: { summary: boolean; transcript: boolean }) => {
+      const [transcript, summaryMarkdown] = await Promise.all([
+        parts.transcript ? loadAllTranscripts(meeting.id) : Promise.resolve([]),
+        parts.summary && hasVisibleSummaryContent(aiSummary) ? currentSummaryMarkdown() : Promise.resolve(''),
+      ]);
+      return { transcript, summaryMarkdown };
+    },
+    [meeting.id, aiSummary, loadAllTranscripts, currentSummaryMarkdown],
+  );
+
   // Copy summary to clipboard
   const handleCopySummary = useCallback(async () => {
     if (!hasVisibleSummaryContent(aiSummary)) {
@@ -107,17 +148,7 @@ export function useCopyOperations({
       return;
     }
     try {
-      let summaryMarkdown = '';
-
-      // The summary view returns the markdown being shown or edited (unsaved edits included).
-      if (summaryRef.current?.getMarkdown) {
-        summaryMarkdown = await summaryRef.current.getMarkdown();
-      }
-
-      // Fallback: convert the stored summary (markdown, BlockNote JSON or legacy sections).
-      if (!summaryMarkdown.trim() && aiSummary) {
-        summaryMarkdown = summaryToMarkdown(aiSummary);
-      }
+      const summaryMarkdown = await currentSummaryMarkdown();
 
       // If still no summary content, show message
       if (!summaryMarkdown.trim()) {
@@ -151,10 +182,11 @@ export function useCopyOperations({
       console.error('Failed to copy summary:', error);
       toast.error("Couldn't copy the summary.");
     }
-  }, [aiSummary, meetingTitle, meeting, summaryRef]);
+  }, [aiSummary, meetingTitle, meeting, currentSummaryMarkdown]);
 
   return {
     handleCopyTranscript,
     handleCopySummary,
+    loadExportContent,
   };
 }

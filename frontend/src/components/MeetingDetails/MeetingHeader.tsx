@@ -11,6 +11,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { usePlatform } from '@/hooks/usePlatform';
 import { useRouter } from '@/lib/navigation';
 import { RetranscribeDialog } from './RetranscribeDialog';
+import { ExportDialog, type ExportContent } from './ExportDialog';
 
 const INTRO_MEETING: CurrentMeeting = { id: 'intro-call', title: '+ New Call' };
 
@@ -58,6 +59,8 @@ export interface MeetingHeaderProps {
   /** Groups the meeting's lines by voice. Missing when the voice model isn't downloaded. */
   onFindSpeakers?: () => void;
   isFindingSpeakers?: boolean;
+  /** Loads the full summary and transcript for Export. */
+  loadExportContent: (parts: { summary: boolean; transcript: boolean }) => Promise<ExportContent>;
 }
 
 /**
@@ -79,12 +82,14 @@ export function MeetingHeader({
   onRefetchTranscripts,
   onFindSpeakers,
   isFindingSpeakers = false,
+  loadExportContent,
 }: MeetingHeaderProps) {
   const router = useRouter();
   const platform = usePlatform();
   const { betaFeatures } = useConfig();
   const { meetings, setMeetings, setCurrentMeeting, stopSummaryPolling } = useSidebar();
   const [showRetranscribe, setShowRetranscribe] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -175,6 +180,9 @@ export function MeetingHeader({
             <MenuItem onSelect={onCopySummary} disabled={!canCopySummary}>
               Copy summary
             </MenuItem>
+            <MenuItem onSelect={() => setShowExport(true)} disabled={!canCopyTranscript && !canCopySummary}>
+              Export…
+            </MenuItem>
             <MenuItem onSelect={() => void onOpenMeetingFolder()}>{folderLabel}</MenuItem>
             {onFindSpeakers && (
               <MenuItem onSelect={onFindSpeakers} disabled={isFindingSpeakers}>
@@ -244,6 +252,17 @@ export function MeetingHeader({
           }}
         />
       )}
+
+      <ExportDialog
+        open={showExport}
+        onOpenChange={setShowExport}
+        title={shownTitle}
+        date={date}
+        duration={duration}
+        hasSummary={canCopySummary}
+        hasTranscript={canCopyTranscript}
+        loadContent={loadExportContent}
+      />
 
       <ConfirmDialog
         open={confirmDelete}
