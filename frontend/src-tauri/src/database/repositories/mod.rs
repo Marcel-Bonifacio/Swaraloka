@@ -1,3 +1,4 @@
+pub mod folder;
 pub mod meeting;
 pub mod search;
 pub mod setting;

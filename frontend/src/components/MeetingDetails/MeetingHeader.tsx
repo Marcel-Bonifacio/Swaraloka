@@ -61,6 +61,11 @@ export interface MeetingHeaderProps {
   isFindingSpeakers?: boolean;
   /** Loads the full summary and transcript for Export. */
   loadExportContent: (parts: { summary: boolean; transcript: boolean }) => Promise<ExportContent>;
+  /** Places to send the meeting to (connected Google and Microsoft accounts). */
+  sendTargets?: { id: string; label: string }[];
+  /** The target being sent to, if any. */
+  sendingTo?: string | null;
+  onSendTo?: (id: string) => void;
 }
 
 /**
@@ -83,6 +88,9 @@ export function MeetingHeader({
   onFindSpeakers,
   isFindingSpeakers = false,
   loadExportContent,
+  sendTargets = [],
+  sendingTo = null,
+  onSendTo,
 }: MeetingHeaderProps) {
   const router = useRouter();
   const platform = usePlatform();
@@ -183,6 +191,13 @@ export function MeetingHeader({
             <MenuItem onSelect={() => setShowExport(true)} disabled={!canCopyTranscript && !canCopySummary}>
               Export…
             </MenuItem>
+            {sendTargets.length > 0 && <MenuSeparator />}
+            {sendTargets.map((target) => (
+              <MenuItem key={target.id} onSelect={() => onSendTo?.(target.id)} disabled={sendingTo !== null}>
+                {sendingTo === target.id ? `Sending to ${target.label}…` : `Send to ${target.label}`}
+              </MenuItem>
+            ))}
+            {sendTargets.length > 0 && <MenuSeparator />}
             <MenuItem onSelect={() => void onOpenMeetingFolder()}>{folderLabel}</MenuItem>
             {onFindSpeakers && (
               <MenuItem onSelect={onFindSpeakers} disabled={isFindingSpeakers}>

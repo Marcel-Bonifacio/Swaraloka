@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentType } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Captions, FileText, HardDrive, Info, Mic, Settings as SettingsIcon, Webhook } from 'lucide-react';
+import { Captions, FileText, HardDrive, Info, Link2, Mic, Settings as SettingsIcon, Webhook } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Link, useSearchParams } from '@/lib/navigation';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
@@ -14,17 +14,27 @@ import { LanguageSelection } from '@/components/LanguageSelection';
 import { SpeakerSettings } from '@/components/SpeakerSettings';
 import { About } from '@/components/About';
 import { WebhookSettings } from '@/components/WebhookSettings';
+import { AccountsSettings } from '@/components/AccountsSettings';
 import { SettingsSection } from '@/components/molecules/settings-section';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 
-export type SettingsTabId = 'general' | 'recording' | 'transcription' | 'summary' | 'storage' | 'integrations' | 'about';
+export type SettingsTabId =
+  | 'general'
+  | 'recording'
+  | 'transcription'
+  | 'summary'
+  | 'accounts'
+  | 'storage'
+  | 'integrations'
+  | 'about';
 
 const TABS: { id: SettingsTabId; label: string; icon: ComponentType<{ className?: string }> }[] = [
   { id: 'general', label: 'General', icon: SettingsIcon },
   { id: 'recording', label: 'Recording', icon: Mic },
   { id: 'transcription', label: 'Transcription', icon: Captions },
   { id: 'summary', label: 'Summary', icon: FileText },
+  { id: 'accounts', label: 'Accounts', icon: Link2 },
   { id: 'storage', label: 'Storage', icon: HardDrive },
   { id: 'integrations', label: 'Integrations', icon: Webhook },
   { id: 'about', label: 'About', icon: Info },
@@ -178,6 +188,7 @@ export default function SettingsPage() {
               <TemplateSettings />
             </>
           )}
+          {activeTab === 'accounts' && <AccountsSettings />}
           {activeTab === 'storage' && <StorageLocationsSettings />}
           {activeTab === 'integrations' && <WebhookSettings />}
           {activeTab === 'about' && <About />}

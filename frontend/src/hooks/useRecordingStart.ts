@@ -8,9 +8,11 @@ import { recordingService } from '@/services/recordingService';
 import { showRecordingNotification } from '@/lib/recordingNotification';
 import {
   rememberDisplayTitle,
+  retitleIfCurrent,
   resolveMeetingTitles,
   setDraftMeetingTitle,
 } from '@/lib/meetingTitle';
+import { calendarTitleForNow, type CalendarEvents } from '@/lib/accounts';
 import {
   getProviderCommands,
   hasDownloadingModel,
@@ -92,6 +94,15 @@ export function useRecordingStart(
     }
     // The draft was used for this recording.
     setDraftMeetingTitle('');
+    // With no typed title, take the name of the event going on in a connected calendar. This runs
+    // after the start so the recording never waits on the network.
+    if (!titles.typed) {
+      void calendarTitleForNow((start, end) => invoke<CalendarEvents>('api_calendar_events', { start, end })).then(
+        (eventTitle) => {
+          if (eventTitle && retitleIfCurrent(titles.backendName, eventTitle)) setMeetingTitle(eventTitle);
+        },
+      );
+    }
   }, [selectedDevices, setMeetingTitle, setStatus]);
 
   const getTranscriptionProvider = useCallback(async (): Promise<string> => {

@@ -146,6 +146,22 @@ export function forgetDisplayTitle(): void {
   }
 }
 
+/**
+ * Replace the plain title of the recording named `backendName`, if it is still the remembered one
+ * (a later recording may have started meanwhile). Returns whether it was replaced.
+ */
+export function retitleIfCurrent(backendName: string, displayTitle: string): boolean {
+  try {
+    const raw = sessionStorage.getItem(DISPLAY_TITLE_KEY);
+    const stored = raw ? (JSON.parse(raw) as { backendName?: unknown }) : null;
+    if (stored?.backendName !== backendName) return false;
+    sessionStorage.setItem(DISPLAY_TITLE_KEY, JSON.stringify({ backendName, displayTitle }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The plain title for a backend meeting name, or the name itself when none was remembered. */
 export function displayTitleFor(backendName: string): string;
 export function displayTitleFor(backendName: string | null | undefined): string | null;

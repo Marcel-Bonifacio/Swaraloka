@@ -37,11 +37,13 @@ pub(crate) use perf_trace;
 
 // Declare audio module
 pub mod action_items;
+pub mod accounts;
 pub mod api;
 pub mod audio;
 pub mod config;
 pub mod database;
 pub mod export;
+pub mod folders;
 pub mod memory_tier;
 pub mod memory_watchdog;
 pub mod notifications;
@@ -791,6 +793,21 @@ pub fn run() {
             api::api_get_meeting_metadata,
             api::api_get_meeting_transcripts,
             api::api_save_meeting_title,
+            folders::api_list_folders,
+            folders::api_create_folder,
+            folders::api_rename_folder,
+            folders::api_move_folder,
+            folders::api_delete_folder,
+            folders::api_move_meetings,
+            accounts::api_accounts_status,
+            accounts::api_accounts_set_client,
+            accounts::api_accounts_connect,
+            accounts::api_accounts_cancel_connect,
+            accounts::api_accounts_disconnect,
+            accounts::api_calendar_events,
+            accounts::api_send_to_google_doc,
+            accounts::api_send_to_google_sheet,
+            accounts::api_open_web_link,
             api::api_save_transcript,
             speakers::speakers_model_status,
             speakers::speakers_download_model,
