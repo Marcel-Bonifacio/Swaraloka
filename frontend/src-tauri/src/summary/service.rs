@@ -693,6 +693,12 @@ impl SummaryService {
                             }
                         }
                         info!("Summary saved successfully for meeting_id: {}", meeting_id);
+                        // Does nothing unless the user set up a webhook.
+                        crate::webhooks::summary_completed(
+                            pool.clone(),
+                            meeting_id.clone(),
+                            generated.final_markdown.clone(),
+                        );
                     }
                     Ok(false) => warn!("Skipped stale summary completion for meeting_id: {}", meeting_id),
                     Err(error) => error!(

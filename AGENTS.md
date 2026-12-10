@@ -9,7 +9,7 @@ These instructions apply to AI coding agents working in this repository.
 - Local transcription uses Whisper or Parakeet. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
 - There is no separate server process; do not add one.
-- Swaraloka has no telemetry, no analytics, no vendor account and no auto-updater. Do not add code that contacts a server the user did not configure or start (model downloads the user starts and AI providers the user configures are the only network use).
+- Swaraloka has no telemetry, no analytics, no vendor account and no auto-updater. Do not add code that contacts a server the user did not configure or start (model downloads the user starts, AI providers the user configures and webhooks the user adds are the only network use).
 
 See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and [model management](docs/architecture.md#transcription-and-model-management).
 
@@ -66,6 +66,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
 | Action items across meetings | [action_items/](frontend/src-tauri/src/action_items/) |
 | Command line and MCP server (read-only) | [swaraloka-cli/](swaraloka-cli/), [docs/CLI.md](docs/CLI.md) |
+| Webhooks (off until the user adds one) | [webhooks/](frontend/src-tauri/src/webhooks/), [docs/WEBHOOKS.md](docs/WEBHOOKS.md) |
 | UI shell, routes and build | [App.tsx](frontend/src/App.tsx), [navigation.ts](frontend/src/lib/navigation.ts), [vite.config.mts](frontend/vite.config.mts) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 

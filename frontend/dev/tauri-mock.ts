@@ -420,6 +420,7 @@ export function installTauriMock(): void {
     error: m.summary.error,
   });
 
+  const webhooks: Args[] = [];
   const handlers: Record<string, (args: Args) => unknown> = {
     // Event plugin
     'plugin:event|listen': ({ event, handler }) => {
@@ -672,6 +673,46 @@ export function installTauriMock(): void {
       const index = actionItems.findIndex((i) => i.id === id);
       if (index >= 0) actionItems.splice(index, 1);
       return null;
+    },
+    // Webhooks
+    api_list_webhooks: () => webhooks.map(({ secret: _secret, ...hook }) => ({ ...hook })),
+    api_add_webhook: ({ url, includeSummary }) => {
+      if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)/.test(String(url))) throw 'Use an https:// address. http:// is only allowed for localhost';
+      const hook = {
+        id: `hook-${Date.now()}`,
+        url: String(url),
+        secret: 'whsec_' + '0123456789abcdef'.repeat(4),
+        enabled: true,
+        include_summary: Boolean(includeSummary),
+        created_at: new Date().toISOString(),
+        last_status: null,
+        last_attempt_at: null,
+      };
+      webhooks.push(hook);
+      const { secret, ...webhook } = hook;
+      return { webhook, secret };
+    },
+    api_update_webhook: ({ id, enabled, includeSummary }) => {
+      const hook = webhooks.find((h) => h.id === id);
+      if (!hook) throw 'That webhook no longer exists';
+      Object.assign(hook, { enabled, include_summary: includeSummary });
+      return { ...hook, secret: undefined };
+    },
+    api_delete_webhook: ({ id }) => {
+      const index = webhooks.findIndex((h) => h.id === id);
+      if (index >= 0) webhooks.splice(index, 1);
+      return null;
+    },
+    api_get_webhook_secret: ({ id }) => webhooks.find((h) => h.id === id)?.secret,
+    api_test_webhook: async ({ id }) => {
+      const hook = webhooks.find((h) => h.id === id);
+      if (!hook) throw 'That webhook no longer exists';
+      await sleep(300);
+      // The mock sends nothing: addresses containing "fail" pretend the server was unreachable.
+      const ok = !hook.url.includes('fail');
+      Object.assign(hook, { last_status: ok ? '200' : "Couldn't connect", last_attempt_at: new Date().toISOString() });
+      if (!ok) throw "Couldn't connect";
+      return 200;
     },
     open_external_url: () => null,
     open_recordings_folder: () => null,

@@ -51,7 +51,7 @@ The interface is a React app. A Rust core built on [Tauri 2](https://tauri.app/)
 - No telemetry, analytics or crash reporting.
 - No account, licence check or vendor server.
 - No auto-updater, so the app never checks for updates in the background.
-- The network is used only for model downloads you start and for the summary provider you set up. With a local model, nothing leaves your computer.
+- The network is used only for model downloads you start, for the summary provider you set up, and for [webhooks](docs/WEBHOOKS.md) if you add one. With a local model and no webhooks, nothing leaves your computer.
 
 Details are in the [privacy policy](PRIVACY_POLICY.md).
 
