@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use log::{info, warn};
+use crate::summary::templates::Template;
 
 const REQUEST_TIMEOUT_DURATION: Duration = Duration::from_secs(300);
 
@@ -271,6 +272,33 @@ pub(crate) async fn generate_summary(
     app_data_dir: Option<&PathBuf>,
     cancellation_token: Option<&CancellationToken>,
 ) -> Result<LlmCompletion, String> {
+    generate_report(
+        client, provider, model_name, api_key, system_prompt, user_prompt, ollama_endpoint,
+        custom_openai_endpoint, max_tokens, temperature, top_p, app_data_dir, cancellation_token,
+        None,
+    )
+    .await
+}
+
+/// `generate_summary` for a final report. The built-in model is held to `report`'s sections
+/// (templates/grammar.rs); other providers get the same prompts and answer as usual.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn generate_report(
+    client: &Client,
+    provider: &LLMProvider,
+    model_name: &str,
+    api_key: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    ollama_endpoint: Option<&str>,
+    custom_openai_endpoint: Option<&str>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    top_p: Option<f32>,
+    app_data_dir: Option<&PathBuf>,
+    cancellation_token: Option<&CancellationToken>,
+    report: Option<&Template>,
+) -> Result<LlmCompletion, String> {
     // Check if cancelled before starting
     if let Some(token) = cancellation_token {
         if token.is_cancelled() {
@@ -289,6 +317,7 @@ pub(crate) async fn generate_summary(
             system_prompt,
             user_prompt,
             cancellation_token,
+            report,
         )
         .await
         .map(|content| LlmCompletion {

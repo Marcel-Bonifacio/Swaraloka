@@ -38,6 +38,7 @@
 //! Custom templates must follow the JSON schema defined in `types::Template`.
 
 mod defaults;
+pub mod grammar;
 mod loader;
 mod types;
 

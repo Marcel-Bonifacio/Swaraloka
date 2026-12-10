@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { transcriptLine } from '@/lib/speakers';
+import { summaryTranscriptText } from '@/lib/summary-transcript';
 import {
   CancelSummaryResponse,
   MeetingSummary,
@@ -394,11 +394,14 @@ export function useSummaryGeneration({
     };
 
     return {
-      transcriptText: allTranscripts
-        .map((transcript) =>
-          transcriptLine(formatTime(transcript.audio_start_time, transcript.timestamp), transcript.text, transcript.speaker_name),
-        )
-        .join('\n'),
+      transcriptText: summaryTranscriptText(
+        allTranscripts.map((transcript) => ({
+          time: formatTime(transcript.audio_start_time, transcript.timestamp),
+          text: transcript.text,
+          speaker: transcript.speaker_name,
+        })),
+      ),
+      // Raw lines, for telling which language the meeting was in.
       transcriptTexts: allTranscripts.map((transcript) => transcript.text),
     };
   }, []);

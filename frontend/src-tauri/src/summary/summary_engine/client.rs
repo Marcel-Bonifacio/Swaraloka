@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::models;
 use super::sidecar::SidecarManager;
+use crate::summary::templates::{grammar, Template};
 
 // ============================================================================
 // Request/Response Types
@@ -40,6 +41,9 @@ enum Request {
         /// "q8_0" halves the helper's cache memory.
         kv_cache: Option<String>,
         max_threads: Option<i32>,
+        /// GBNF the answer must follow (templates/grammar.rs). Left out when there is none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        grammar: Option<String>,
     },
 }
 
@@ -130,6 +134,7 @@ fn get_cached_model_path(app_data_dir: &PathBuf, model_name: &str) -> Result<Pat
 /// * `system_prompt` - System instructions for the model
 /// * `user_prompt` - User message/task
 /// * `cancellation_token` - Optional token for cancellation
+/// * `report` - The template a final report must follow, if this is one (see templates/grammar.rs)
 ///
 /// # Returns
 /// Generated text
@@ -139,6 +144,7 @@ pub async fn generate_with_builtin(
     system_prompt: &str,
     user_prompt: &str,
     cancellation_token: Option<&CancellationToken>,
+    report: Option<&Template>,
 ) -> Result<String> {
     // Check cancellation at start
     if let Some(token) = cancellation_token {
@@ -193,8 +199,8 @@ pub async fn generate_with_builtin(
     // prompt, so `context_size` is only an upper bound.
     let sampling = model_def.sampling.sanitize_for_llama_helper();
     let tier = crate::memory_tier::active_profile();
-    let request = Request::Generate {
-        prompt: formatted_prompt,
+    let request = |prompt: String, grammar: Option<String>| Request::Generate {
+        prompt,
         max_tokens: Some(models::DEFAULT_MAX_TOKENS.min(tier.summary_max_output_tokens)),
         context_size: Some(model_def.context_size.min(tier.summary_context_tokens)),
         model_path: Some(model_path.to_string_lossy().to_string()),
@@ -205,12 +211,50 @@ pub async fn generate_with_builtin(
         frequency_penalty: Some(sampling.frequency_penalty),
         repeat_penalty: Some(sampling.repeat_penalty),
         penalty_last_n: Some(sampling.penalty_last_n),
-        stop_tokens: Some(sampling.stop_tokens),
+        stop_tokens: Some(sampling.stop_tokens.clone()),
         kv_cache: Some("q8_0".to_string()),
         max_threads: tier.summary_max_threads,
+        grammar,
     };
 
-    let request_json = serde_json::to_string(&request)?;
+    let mut text =
+        send_generate(&manager, &request(formatted_prompt.clone(), None), cancellation_token).await?;
+    let Some(template) = report else {
+        return Ok(text);
+    };
+
+    // Small models often stop before the last sections. Write the next missing heading into
+    // the answer and let the model go on from there, at most once per section.
+    for _ in 0..template.sections.len() {
+        let Some(index) = grammar::next_missing_section(&text, template) else {
+            break;
+        };
+        let mut answer = text.trim_end().to_string();
+        answer.push_str("\n\n");
+        answer.push_str(&grammar::heading(template, index));
+        let next = request(
+            format!("{formatted_prompt}{answer}"),
+            grammar::continuation_grammar(template, index),
+        );
+        match send_generate(&manager, &next, cancellation_token).await {
+            Ok(more) => text = answer + &more,
+            Err(e) if cancellation_token.is_some_and(|t| t.is_cancelled()) => return Err(e),
+            Err(e) => {
+                log::warn!("Stopped filling in missing sections: {}", e);
+                break;
+            }
+        }
+    }
+    Ok(text)
+}
+
+/// Sends one request to the helper and returns its answer.
+async fn send_generate(
+    manager: &SidecarManager,
+    request: &Request,
+    cancellation_token: Option<&CancellationToken>,
+) -> Result<String> {
+    let request_json = serde_json::to_string(request)?;
 
     // Send request with timeout
     let timeout = Duration::from_secs(models::GENERATION_TIMEOUT_SECS);
@@ -396,9 +440,11 @@ mod tests {
             stop_tokens: Some(vec!["<end_of_turn>".to_string()]),
             kv_cache: Some("q8_0".to_string()),
             max_threads: Some(4),
+            grammar: None,
         };
 
         let json = serde_json::to_string(&request).unwrap();
+        assert!(!json.contains("grammar"));
         assert!(json.contains("\"type\":\"generate\""));
         assert!(json.contains("\"prompt\":\"test prompt\""));
         assert!(json.contains("\"max_tokens\":512"));

@@ -1,4 +1,4 @@
-use crate::summary::llm_client::{generate_summary, LLMProvider};
+use crate::summary::llm_client::{generate_report, generate_summary, LLMProvider};
 use crate::summary::templates::Template;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -519,10 +519,10 @@ pub(crate) async fn generate_meeting_summary(
             );
             let final_user_prompt =
                 build_final_report_user_prompt(&content_to_summarize, marked_moments, custom_prompt);
-            let completion = generate_summary(
+            let completion = generate_report(
                 client, provider, model_name, api_key, &final_system_prompt, &final_user_prompt,
                 ollama_endpoint, custom_openai_endpoint, max_tokens, temperature, top_p,
-                app_data_dir, cancellation_token,
+                app_data_dir, cancellation_token, Some(template),
             )
             .await?;
             let cleaned = clean_llm_markdown_detailed(&completion.content);

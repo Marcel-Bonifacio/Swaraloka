@@ -41,6 +41,9 @@ enum Request {
         kv_cache: Option<String>,
         /// Upper bound on threads; the default is (cores / 2) + 2.
         max_threads: Option<i32>,
+        /// A llama.cpp GBNF grammar (root rule `root`) the answer must follow. One that doesn't
+        /// parse is ignored and the answer is unconstrained.
+        grammar: Option<String>,
     },
     Ping,
     Shutdown,
@@ -387,6 +390,7 @@ impl ModelState {
         stop_tokens: Vec<String>,
         quantized_cache: bool,
         max_threads: Option<i32>,
+        grammar: Option<&str>,
     ) -> Result<String> {
         let start_time = Instant::now();
         let model = self.model.as_ref().context("Model not loaded")?;
@@ -495,6 +499,16 @@ impl ModelState {
         };
         let mut sampler = pin!(sampler);
 
+        let mut grammar = grammar.and_then(|text| {
+            match LlamaSampler::grammar(model, text, "root") {
+                Ok(grammar) => Some(grammar),
+                Err(e) => {
+                    eprintln!("⚠️ Grammar not used ({}); answering without it", e);
+                    None
+                }
+            }
+        });
+
         loop {
             // Check if we've generated enough tokens
             if (n_cur - n_prompt_tokens) >= max_tokens {
@@ -502,7 +516,14 @@ impl ModelState {
                 break;
             }
 
-            let token = sampler.as_mut().sample(&ctx, batch.n_tokens() - 1);
+            let token = match grammar.as_mut() {
+                Some(grammar) => {
+                    let token = sample_with_grammar(&sampler, grammar, &ctx, batch.n_tokens() - 1);
+                    grammar.accept(token);
+                    token
+                }
+                None => sampler.as_mut().sample(&ctx, batch.n_tokens() - 1),
+            };
             sampler.as_mut().accept(token);
 
             if model.is_eog_token(token) {
@@ -549,6 +570,12 @@ impl ModelState {
                 break;
             }
 
+            if let Some(cut) = repetition_start(&output) {
+                eprintln!("✓ Answer started repeating itself; stopped (kept {} chars)", cut);
+                output.truncate(cut);
+                break;
+            }
+
             batch.clear();
             batch
                 .add(token, n_cur, &[0], true)
@@ -585,6 +612,62 @@ impl ModelState {
 // ============================================================================
 // Main Loop with Keep-Alive Protocol
 // ============================================================================
+
+/// Picks the next token so the answer keeps to `grammar`. Checking only the token the usual
+/// samplers pick is much cheaper than filtering the whole vocabulary first, so the full filter
+/// runs only when that token breaks the grammar (as llama.cpp's own tools do).
+fn sample_with_grammar(
+    sampler: &llama_cpp_2::sampling::LlamaSampler,
+    grammar: &llama_cpp_2::sampling::LlamaSampler,
+    ctx: &llama_cpp_2::context::LlamaContext,
+    idx: i32,
+) -> llama_cpp_2::token::LlamaToken {
+    use llama_cpp_2::token::data::LlamaTokenData;
+    use llama_cpp_2::token::data_array::LlamaTokenDataArray;
+
+    let mut candidates = ctx.token_data_array_ith(idx);
+    sampler.apply(&mut candidates);
+    if let Some(token) = candidates.selected_token() {
+        let mut single = LlamaTokenDataArray::from_iter([LlamaTokenData::new(token, 1.0, 0.0)], false);
+        grammar.apply(&mut single);
+        if single.data[0].logit().is_finite() {
+            return token;
+        }
+    }
+    let mut candidates = ctx.token_data_array_ith(idx);
+    grammar.apply(&mut candidates);
+    sampler.apply(&mut candidates);
+    candidates
+        .selected_token()
+        .unwrap_or_else(|| candidates.data[0].id())
+}
+
+/// The answer's last `REPEAT_WINDOW` bytes, if they already appeared earlier: small models
+/// sometimes fall into saying the same sentences over and over until the token limit.
+const REPEAT_WINDOW: usize = 200;
+
+/// Where to cut `output` when its end repeats earlier text: before the repeated part, at the end
+/// of the last whole line or sentence. None while it doesn't repeat.
+fn repetition_start(output: &str) -> Option<usize> {
+    if output.len() < 2 * REPEAT_WINDOW {
+        return None;
+    }
+    let mut start = output.len() - REPEAT_WINDOW;
+    while !output.is_char_boundary(start) {
+        start -= 1;
+    }
+    if !output[..start].contains(&output[start..]) {
+        return None;
+    }
+    let kept = &output[..start];
+    let end = kept
+        .rfind('\n')
+        .into_iter()
+        .chain(kept.rfind(". ").map(|i| i + 1))
+        .max()
+        .unwrap_or(start);
+    Some(end)
+}
 
 fn send_response(response: &Response) -> Result<()> {
     let json = serde_json::to_string(response)?;
@@ -650,6 +733,7 @@ fn main() -> Result<()> {
                         stop_tokens,
                         kv_cache,
                         max_threads,
+                        grammar,
                     }) => {
                         let max_tokens = max_tokens.unwrap_or(512);
                         let context_size = context_size.unwrap_or(2048);
@@ -688,6 +772,7 @@ fn main() -> Result<()> {
                             stop_tokens,
                             quantized_cache,
                             max_threads,
+                            grammar.as_deref(),
                         ) {
                             Ok(text) => {
                                 send_response(&Response::Response { text, error: None })?;
@@ -757,6 +842,22 @@ mod tests {
     }
 
     #[test]
+    fn repeating_answer_is_cut_before_the_repeat() {
+        let intro = "# Title\n\n**Notes**\nThe design review moved to Thursday. ";
+        let fresh = format!("{intro}{}", "A different sentence every time, number one. ".repeat(1));
+        assert_eq!(repetition_start(&fresh), None);
+
+        let looped = "The sync ends here. The next meeting is tomorrow at two. ";
+        let output = format!("{intro}{}", looped.repeat(8));
+        let cut = repetition_start(&output).expect("repeat found");
+        let kept = &output[..cut];
+        assert!(kept.starts_with(intro.trim_end()));
+        assert!(kept.ends_with('.'));
+        assert!(kept.len() < output.len() - REPEAT_WINDOW + 1);
+        assert_eq!(repetition_start("short"), None);
+    }
+
+    #[test]
     fn short_prompt_gets_minimum_context() {
         assert_eq!(plan_context(300, 1024, 8192).unwrap(), (MIN_CONTEXT, 1024));
     }
@@ -791,10 +892,16 @@ mod tests {
         assert_eq!(max_threads, Some(4));
 
         let json = r#"{"type":"generate","prompt":"p"}"#;
-        let Request::Generate { kv_cache, max_threads, .. } = serde_json::from_str(json).unwrap() else {
+        let Request::Generate { kv_cache, max_threads, grammar, .. } = serde_json::from_str(json).unwrap() else {
             panic!("expected generate request");
         };
-        assert_eq!((kv_cache, max_threads), (None, None));
+        assert_eq!((kv_cache, max_threads, grammar), (None, None, None));
+
+        let json = r#"{"type":"generate","prompt":"p","grammar":"root ::= \"x\""}"#;
+        let Request::Generate { grammar, .. } = serde_json::from_str(json).unwrap() else {
+            panic!("expected generate request");
+        };
+        assert_eq!(grammar.as_deref(), Some("root ::= \"x\""));
     }
 
     #[test]
