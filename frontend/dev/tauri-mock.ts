@@ -136,6 +136,7 @@ export function installTauriMock(): void {
 
   const flags = parseFlags();
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  let askCancelled = false;
 
   // ---------------------------------------------------------------- callbacks and events
   const callbacks = new Map<number, Callback>();
@@ -407,6 +408,45 @@ export function installTauriMock(): void {
         const hit = m.transcripts.find((t) => t.text.toLowerCase().includes(q));
         return hit ? [{ id: m.id, title: m.title, matchContext: hit.text, timestamp: hit.timestamp }] : [];
       });
+    },
+    // Ask: a synthetic answer citing the first passages that share a word with the question.
+    api_ask_meetings: async ({ question }) => {
+      const filler = new Set(['about', 'what', 'when', 'where', 'which', 'with', 'that', 'this', 'there', 'news']);
+      const words = String(question ?? '')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length > 3 && !filler.has(w));
+      askCancelled = false;
+      const sources = meetings
+        .flatMap((m) =>
+          m.transcripts
+            .filter((t) => words.some((w) => t.text.toLowerCase().includes(w)))
+            .slice(0, 1)
+            .map((t) => ({ m, t })),
+        )
+        .slice(0, 3)
+        .map(({ m, t }, i) => ({
+          number: i + 1,
+          cited: i < 2,
+          meetingId: m.id,
+          meetingTitle: m.title,
+          meetingDate: m.created_at,
+          kind: 'transcript',
+          atSeconds: t.audio_start_time,
+          text: t.text,
+        }));
+      await sleep(1200);
+      if (askCancelled) throw 'Stopped.';
+      if (sources.length === 0) return { answer: '', sources: [] };
+      const answer =
+        sources.length > 1
+          ? `It came up in two meetings [1][2]. In "${sources[0].meetingTitle}" the team agreed on next steps [1], and "${sources[1].meetingTitle}" followed up on it [2].`
+          : `It came up in "${sources[0].meetingTitle}" [1].`;
+      return { answer, sources };
+    },
+    api_ask_cancel: () => {
+      askCancelled = true;
+      return null;
     },
     api_get_meeting: ({ meetingId }) => {
       const m = findMeeting(meetingId);

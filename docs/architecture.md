@@ -41,6 +41,7 @@ graph TD
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper or Parakeet) to transcribe the captured audio. It can be accelerated with a GPU.
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
+*   **Ask** ([ask/](../frontend/src-tauri/src/ask/)): answers a question about past meetings. It finds the matching transcript lines and summary paragraphs with SQL `LIKE` and ranks passages of about 120 words with BM25 ([passages.rs](../frontend/src-tauri/src/ask/passages.rs)), then the summary model answers from the best passages and cites them by number. Only the built-in model and Ollama are used, and not while recording, since a local summary model and the speech model are never loaded together.
 
 ## Frontend and Native Communication
 

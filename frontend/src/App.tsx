@@ -24,8 +24,9 @@ import { Button } from '@/components/ui/button';
 import Home from '@/app/page';
 import MeetingDetails from '@/app/meeting-details/page';
 
-// Lazy chunks: settings, import and onboarding are not needed for the first paint.
+// Lazy chunks: settings, Ask, import and onboarding are not needed for the first paint.
 const SettingsPage = lazy(() => import('@/app/settings/page'));
+const AskPage = lazy(() => import('@/app/ask/page'));
 const ImportAudioDialog = lazy(() =>
   import('@/components/ImportAudio/ImportAudioDialog').then((m) => ({ default: m.ImportAudioDialog })),
 );
@@ -78,6 +79,9 @@ function Routes() {
       break;
     case '/settings':
       page = <SettingsPage />;
+      break;
+    case '/ask':
+      page = <AskPage />;
       break;
     default:
       page = <Home />;

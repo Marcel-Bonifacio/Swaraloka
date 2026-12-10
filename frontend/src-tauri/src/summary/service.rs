@@ -25,6 +25,15 @@ use log::{error, info, warn};
 static METADATA_CACHE: LazyLock<ModelMetadataCache> =
     LazyLock::new(|| ModelMetadataCache::new(Duration::from_secs(300)));
 
+/// The context size of an Ollama model, from the same cache the summaries use.
+pub(crate) async fn ollama_context_size(model_name: &str, endpoint: Option<&str>) -> Option<usize> {
+    METADATA_CACHE
+        .get_or_fetch(model_name, endpoint)
+        .await
+        .ok()
+        .map(|metadata| metadata.context_size)
+}
+
 #[derive(Clone)]
 struct RegisteredCancellation {
     started_at: DateTime<Utc>,
