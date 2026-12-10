@@ -19,6 +19,8 @@ interface TranscriptPanelProps {
   onLoadMore?: () => void;
   /** Renders a speaker's name, e.g. as a button to change it. */
   renderSpeaker?: (segment: TranscriptSegmentData) => React.ReactNode;
+  /** Moments marked while recording, in seconds. */
+  bookmarks?: number[];
 }
 
 /** The Transcript tab: the saved transcript in one readable column (the header shows the count). */
@@ -34,6 +36,7 @@ export function TranscriptPanel({
   loadedCount,
   onLoadMore,
   renderSpeaker,
+  bookmarks,
 }: TranscriptPanelProps) {
   const { showConfidenceIndicator } = useConfig();
 
@@ -66,6 +69,7 @@ export function TranscriptPanel({
           isStopping={false}
           enableStreaming={false}
           renderSpeaker={renderSpeaker}
+          bookmarks={bookmarks}
           showConfidence={showConfidenceIndicator}
           disableAutoScroll={disableAutoScroll}
           hasMore={hasMore}

@@ -27,6 +27,16 @@ interface UseRecordingStopReturn {
   setIsStopping: (value: boolean) => void;
 }
 
+/** The marks sent with the last recording-stopped event; none if missing or unreadable. */
+function readStoppedBookmarks(): number[] {
+  try {
+    const list: unknown = JSON.parse(sessionStorage.getItem('last_recording_bookmarks') ?? '[]');
+    return Array.isArray(list) ? list.filter((m): m is number => typeof m === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Custom hook for managing recording stop lifecycle.
  * Handles the complex stop sequence: transcription wait → buffer flush → SQLite save → navigation.
@@ -88,10 +98,12 @@ export function useRecordingStop(
           message: string;
           folder_path?: string;
           meeting_name?: string;
+          bookmarks?: number[];
         }>('recording-stopped', async (event) => {
           // Create promise that resolves when sessionStorage is set (prevents race condition)
           recordingStoppedDataRef.current = (async () => {
-            const { folder_path, meeting_name } = event.payload;
+            const { folder_path, meeting_name, bookmarks } = event.payload;
+            sessionStorage.setItem('last_recording_bookmarks', JSON.stringify(bookmarks ?? []));
 
             // Store folder_path and meeting_name for later use in handleRecordingStop
             if (folder_path) {
@@ -257,10 +269,13 @@ export function useRecordingStop(
         });
 
         try {
+          // Taken when the recording stopped (recording-stopped event).
+          const bookmarks = readStoppedBookmarks();
           const responseData = await storageService.saveMeeting(
             savedMeetingName || meetingTitle || 'Untitled',  // PREFER savedMeetingName (backend source)
             freshTranscripts,
-            folderPath
+            folderPath,
+            bookmarks ?? []
           );
 
           const meetingId = responseData.meeting_id;
@@ -303,6 +318,7 @@ export function useRecordingStop(
           // Clean up session storage
           sessionStorage.removeItem('last_recording_folder_path');
           sessionStorage.removeItem('last_recording_meeting_name');
+          sessionStorage.removeItem('last_recording_bookmarks');
           forgetDisplayTitle();
           // Clean up IndexedDB meeting ID (redundant with markMeetingAsSaved cleanup, but ensures cleanup)
           sessionStorage.removeItem('indexeddb_current_meeting_id');

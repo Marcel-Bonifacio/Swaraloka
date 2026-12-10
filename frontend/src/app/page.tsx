@@ -24,6 +24,7 @@ import { useModalState } from '@/hooks/useModalState';
 import { useRecordingStateSync } from '@/hooks/useRecordingStateSync';
 import { useRecordingStart } from '@/hooks/useRecordingStart';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
+import { useRecordingBookmarks } from '@/hooks/useRecordingBookmarks';
 import { useTranscriptRecovery } from '@/hooks/useTranscriptRecovery';
 import { useIsLinux } from '@/hooks/usePlatform';
 import { indexedDBService } from '@/services/indexedDBService';
@@ -99,6 +100,7 @@ export default function Home() {
   const { meetingTitle, transcripts, copyTranscript } = useTranscripts();
   const { transcriptModelConfig, selectedDevices, selectedLanguage, showConfidenceIndicator } = useConfig();
   const recordingState = useRecordingState();
+  const bookmarks = useRecordingBookmarks(recordingState.isRecording);
   const { status, isStopping, isProcessing, isPaused, activeDuration } = recordingState;
 
   const { hasMicrophone, hasSystemAudio, isChecking, checkPermissions } = usePermissionCheck();
@@ -392,6 +394,7 @@ export default function Home() {
                     enableStreaming={recordingState.isRecording}
                     showConfidence={showConfidenceIndicator}
                     showRecordingStatus={false}
+                    bookmarks={bookmarks}
                     size="lg"
                     contentClassName="px-6 pb-3"
                     emptyState={<p className="text-body text-muted">No transcript.</p>}

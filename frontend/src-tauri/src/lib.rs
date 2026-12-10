@@ -49,6 +49,7 @@ pub mod meeting_detection;
 pub mod meeting_paths;
 pub mod memory_tier;
 pub mod model_files;
+pub mod bookmarks;
 pub mod memory_watchdog;
 pub mod speech_idle;
 pub mod notifications;
@@ -546,6 +547,18 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_log::Builder::new().skip_logger().build())
         .plugin(tauri_plugin_dialog::init())
+        // Only the bookmark shortcut, registered while recording (bookmarks::sync_shortcut).
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        if let Err(e) = bookmarks::mark(app) {
+                            log::info!("Bookmark shortcut ignored: {}", e);
+                        }
+                    }
+                })
+                .build(),
+        )
         .manage(Arc::new(RwLock::new(
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
         )) as NotificationManagerState<tauri::Wry>)
@@ -782,6 +795,9 @@ pub fn run() {
             audio::recording_commands::pause_recording,
             audio::recording_commands::resume_recording,
             audio::recording_commands::is_recording_paused,
+            bookmarks::mark_moment,
+            bookmarks::get_recording_bookmarks,
+            bookmarks::get_meeting_bookmarks,
             audio::recording_commands::get_recording_state,
             audio::recording_commands::get_meeting_folder_path,
             // Reload sync commands (retrieve transcript history and meeting name)

@@ -41,6 +41,11 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
         "pause_recording" => pause_recording_handler(app),
         "resume_recording" => resume_recording_handler(app),
         "stop_recording" => stop_recording_handler(app),
+        "mark_moment" => {
+            if let Err(e) = crate::bookmarks::mark(app) {
+                log::info!("Mark from tray ignored: {}", e);
+            }
+        }
         "open_window" => focus_main_window(app),
         "settings" => {
             focus_main_window(app);
@@ -290,6 +295,11 @@ pub async fn update_tray_menu_async<R: Runtime>(app: &AppHandle<R>) {
     // Get the current recording state
     let recording_state = get_current_recording_state().await;
     log::info!("Tray: Current recording state: {:?}", recording_state);
+    crate::bookmarks::sync_shortcut(
+        app,
+        matches!(recording_state, RecordingState::Recording | RecordingState::Paused),
+    )
+    .await;
 
     // Determine if recording should be allowed
     // Only block recording during incomplete onboarding when no transcription model is ready
@@ -337,6 +347,7 @@ fn build_menu<R: Runtime>(
             }
             RecordingState::Recording => {
                 builder = builder
+                    .item(&MenuItemBuilder::with_id("mark_moment", "Mark This Moment").build(app)?)
                     .item(&MenuItemBuilder::with_id("pause_recording", "⏸ Pause Recording").build(app)?)
                     .item(&MenuItemBuilder::with_id("stop_recording", "⏹ Stop Recording").build(app)?);
             }
@@ -355,6 +366,7 @@ fn build_menu<R: Runtime>(
                         &MenuItemBuilder::with_id("resume_recording", "▶ Resume Recording")
                             .build(app)?,
                     )
+                    .item(&MenuItemBuilder::with_id("mark_moment", "Mark This Moment").build(app)?)
                     .item(&MenuItemBuilder::with_id("stop_recording", "⏹ Stop Recording").build(app)?);
             }
             RecordingState::Resuming => {

@@ -4,7 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { appDataDir } from '@tauri-apps/api/path';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useState } from 'react';
-import { Play, Pause } from 'lucide-react';
+import { Play, Pause, Bookmark } from 'lucide-react';
+import { bookmarkShortcutLabel } from '@/lib/bookmarks';
 import { toast } from 'sonner';
 import { SummaryResponse } from '@/types/summary';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
@@ -82,6 +83,14 @@ function isNoRecordingError(error: unknown): boolean {
   return false;
 }
 
+/** `MM:SS` like the transcript's times (minutes unbounded). */
+function formatMarkTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(total / 60).toString().padStart(2, '0');
+  const s = (total % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
 // Round controls keep the global focus ring (2px --brand, 2px offset) from globals.css.
 const ROUND = 'inline-flex shrink-0 items-center justify-center rounded-full transition-[background-color,opacity,transform] duration-150 ease-out active:scale-[0.97] motion-reduce:transform-none disabled:pointer-events-none disabled:opacity-40';
 
@@ -90,9 +99,11 @@ const ROUND = 'inline-flex shrink-0 items-center justify-center rounded-full tra
  *   - Record: 72px, a 3px --ink ring with a 4px gap around a --rec circle.
  *   - Pause/Resume: 48px round --bg button with an icon.
  *   - Stop: 64px --brand circle with a rounded square in --on-brand.
+ *   - Mark: 48px round --bg button that marks the current moment (also the tray and a shortcut).
  *
- * Native <button> order is part of the test contract: while recording, index 0 is pause/resume and
- * index 1 is stop; while idle, index 0 is start. Any other button (the error close button) comes after.
+ * Native <button> order is part of the test contract: while recording, index 0 is pause/resume,
+ * index 1 is stop and index 2 is mark; while idle, index 0 is start. Any other button (the error
+ * close button) comes after.
  */
 export const RecordingControls: React.FC<RecordingControlsProps> = ({
   isRecording,
@@ -115,6 +126,28 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   const [isPausing, setIsPausing] = useState(false);
   const [isResuming, setIsResuming] = useState(false);
   const [deviceError, setDeviceError] = useState<DeviceError | null>(null);
+  // Briefly confirms a mark, whether it came from the button, the tray or the shortcut.
+  const [markedAt, setMarkedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isRecording) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unlisten = listen<{ at: number }>('bookmark-added', (event) => {
+      if (typeof event.payload?.at !== 'number') return;
+      setMarkedAt(event.payload.at);
+      clearTimeout(timer);
+      timer = setTimeout(() => setMarkedAt(null), 2000);
+    });
+    return () => {
+      clearTimeout(timer);
+      setMarkedAt(null);
+      void unlisten.then((stop) => stop());
+    };
+  }, [isRecording]);
+
+  const handleMarkMoment = useCallback(() => {
+    invoke('mark_moment').catch((error) => console.warn('Moment not marked:', error));
+  }, []);
 
   // Probe the native side once so a broken bridge is visible early.
   useEffect(() => {
@@ -241,7 +274,15 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
 
   const showProcessing = (isProcessing || isGloballyStopping) && !isParentProcessing;
   const startBusy = isStarting || isStartingRecording;
-  const transientLabel = isPausing ? 'Pausing…' : isResuming ? 'Resuming…' : isStopping ? 'Stopping…' : '';
+  const transientLabel = isPausing
+    ? 'Pausing…'
+    : isResuming
+      ? 'Resuming…'
+      : isStopping
+        ? 'Stopping…'
+        : markedAt !== null
+          ? `Marked at ${formatMarkTime(markedAt)}`
+          : '';
 
   return (
     <div className="flex w-full flex-col items-center gap-3">
@@ -309,8 +350,16 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
               <span aria-hidden="true" className="size-[22px] rounded-[6px] bg-on-brand" />
             </button>
 
-            {/* Keeps the stop button centred. */}
-            <span className="size-12" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={handleMarkMoment}
+              disabled={isStopping || isStartingRecording}
+              aria-label="Mark this moment"
+              title={`Mark this moment (${bookmarkShortcutLabel()})`}
+              className={`size-12 bg-bg text-ink shadow-[0_0_0_1px_rgb(var(--border))] hover:bg-fill ${ROUND}`}
+            >
+              <Bookmark className="size-5" aria-hidden="true" />
+            </button>
           </div>
           <span className="h-4 text-small text-muted" role="status" aria-live="polite">
             {transientLabel}

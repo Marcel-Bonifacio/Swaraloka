@@ -128,6 +128,7 @@ fn finalize_recording_start() {
     info!("🔍 Setting IS_RECORDING to true and resetting SPEECH_DETECTED_EMITTED");
     IS_RECORDING.store(true, Ordering::SeqCst);
     MIC_FALLBACK_FAILED_ATTEMPTS.store(0, Ordering::SeqCst); // fresh mic-recovery budget per session
+    crate::bookmarks::clear(); // marks belong to one recording
     reset_speech_detected_flag(); // reset speech-detected emit latch for the new session
 }
 
@@ -1202,7 +1203,9 @@ async fn stop_recording_for_session<R: Runtime>(
         serde_json::json!({
             "message": "Recording stopped - frontend will save after all transcripts received",
             "folder_path": folder_path_str,
-            "meeting_name": meeting_name_str
+            "meeting_name": meeting_name_str,
+            // Taken now, so a later recording's marks can't end up with this meeting.
+            "bookmarks": crate::bookmarks::current()
         }),
     )
     .map_err(|e| e.to_string())?;
@@ -1305,6 +1308,19 @@ pub async fn is_recording_paused() -> bool {
     } else {
         false
     }
+}
+
+/// Seconds recorded so far with pauses left out, the clock transcript times use. None unless a
+/// recording is running and not stopping.
+pub fn active_recording_seconds() -> Option<f64> {
+    if !IS_RECORDING.load(Ordering::SeqCst) || IS_RECORDING_STOPPING.load(Ordering::SeqCst) {
+        return None;
+    }
+    RECORDING_MANAGER
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|manager| manager.get_active_recording_duration())
 }
 
 /// Get detailed recording state
