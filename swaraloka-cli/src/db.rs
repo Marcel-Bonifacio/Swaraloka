@@ -71,6 +71,11 @@ fn meeting_from_row(r: &sqlx::sqlite::SqliteRow) -> Result<Meeting> {
     })
 }
 
+/// SQLite's SQLITE_NOTADB (26): what an encrypted or foreign file looks like without its key.
+fn is_not_a_database(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(e) if e.code().as_deref() == Some("26"))
+}
+
 impl Db {
     /// Opens the database for reading only. No statement here can change it.
     pub async fn open(path: &Path) -> Result<Self> {
@@ -86,6 +91,20 @@ impl Db {
             .connect_with(options)
             .await
             .with_context(|| format!("Couldn't open {}", path.display()))?;
+        // SQLite reads the file lazily, so an encrypted database only shows up on the first query.
+        if let Err(error) = sqlx::query("SELECT count(*) FROM sqlite_master")
+            .fetch_one(&pool)
+            .await
+        {
+            if is_not_a_database(&error) {
+                bail!(
+                    "{} is encrypted. The command line can't read an encrypted database; \
+                     turn encryption off in Swaraloka's Privacy settings to use it.",
+                    path.display()
+                );
+            }
+            return Err(error).with_context(|| format!("Couldn't read {}", path.display()));
+        }
         Ok(Self { pool })
     }
 
