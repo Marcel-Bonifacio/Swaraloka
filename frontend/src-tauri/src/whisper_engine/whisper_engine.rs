@@ -547,6 +547,9 @@ impl WhisperEngine {
         let hardware_profile = crate::audio::HardwareProfile::detect();
         let adaptive_config = hardware_profile.get_whisper_config();
 
+        // Custom vocabulary as a prompt. Declared before `params`, which borrows it.
+        let prompt_tokens = Self::vocabulary_tokens(ctx);
+
         // ADAPTIVE parameters - optimized for current hardware
         let mut params = FullParams::new(SamplingStrategy::BeamSearch {
             beam_size: adaptive_config.beam_size as i32,
@@ -564,6 +567,9 @@ impl WhisperEngine {
         };
         params.set_language(language_code);
         params.set_translate(should_translate);
+        if !prompt_tokens.is_empty() {
+            params.set_tokens(&prompt_tokens);
+        }
 
         // CRITICAL: Disable timestamp tokens to prevent whisper.cpp chunking heuristics
         // The "single timestamp ending - skip entire chunk" optimization incorrectly discards
@@ -645,6 +651,9 @@ impl WhisperEngine {
 
         let final_result = result.trim().to_string();
         let cleaned_result = Self::clean_repetitive_text(&final_result);
+        if crate::tuning::is_prompt_echo(&cleaned_result) {
+            return Ok((String::new(), 0.0, is_partial));
+        }
 
         let avg_confidence = if segment_count > 0 {
             total_confidence / segment_count as f32
@@ -666,6 +675,7 @@ impl WhisperEngine {
             .ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
         let hardware_profile = crate::audio::HardwareProfile::detect();
         let adaptive_config = hardware_profile.get_whisper_config();
+        let prompt_tokens = Self::vocabulary_tokens(ctx);
         let mut params = FullParams::new(SamplingStrategy::BeamSearch {
             beam_size: adaptive_config.beam_size as i32,
             patience: 1.0,
@@ -678,6 +688,9 @@ impl WhisperEngine {
         };
         params.set_language(language_code);
         params.set_translate(should_translate);
+        if !prompt_tokens.is_empty() {
+            params.set_tokens(&prompt_tokens);
+        }
         params.set_no_timestamps(true);
         params.set_token_timestamps(true);
         params.set_print_special(false);
@@ -713,7 +726,29 @@ impl WhisperEngine {
             }
         }
 
-        Ok(Self::clean_repetitive_text(result.trim()))
+        let cleaned = Self::clean_repetitive_text(result.trim());
+        if crate::tuning::is_prompt_echo(&cleaned) {
+            return Ok(String::new());
+        }
+        Ok(cleaned)
+    }
+
+    /// The custom vocabulary as prompt tokens; empty when there is none.
+    fn vocabulary_tokens(ctx: &WhisperContext) -> Vec<std::os::raw::c_int> {
+        let Some(prompt) = crate::tuning::whisper_prompt() else {
+            return Vec::new();
+        };
+        match ctx.tokenize(&prompt, 1024) {
+            Ok(mut tokens) => {
+                // Whisper reads at most half its 448-token text context as a prompt.
+                tokens.truncate(200);
+                tokens
+            }
+            Err(e) => {
+                log::warn!("Couldn't prepare the vocabulary for Whisper: {e}");
+                Vec::new()
+            }
+        }
     }
     
     pub async fn get_models_directory(&self) -> PathBuf {

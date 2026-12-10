@@ -77,6 +77,12 @@ Local speech recognition is implemented through the Whisper and Parakeet provide
 
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Use the current initialization and loading code as the source of truth rather than hardcoding storage paths or assuming runtime GPU fallback. See the [build instructions](BUILDING.md) and [GPU acceleration guide](GPU_ACCELERATION.md) for platform setup.
 
+### Vocabulary and the second pass
+
+[tuning/](../frontend/src-tauri/src/tuning/) holds the custom vocabulary and the second-pass choice (stored in `transcription-tuning.json`). Whisper gets the terms as prompt tokens (at most 200, built from the first terms that fit in 600 characters); a result that is only a run of those terms is dropped, because Whisper can repeat its prompt on noise. Every engine's output, live, re-transcribed or imported, is then corrected: a whole-word, case-insensitive match of a term or one of its other spellings is replaced with the term as written.
+
+The second pass reuses re-transcription: after the meeting is saved, `tuning_start_second_pass` re-transcribes its recording with the chosen model, unless it is the model used while recording, the folder has no recording, or a recording or re-transcription is already running. The meeting page holds the automatic summary until the pass ends. Starting a recording stops any re-transcription first (waiting up to 20 seconds for the current segment), so the two never share the speech model; a stopped pass keeps the first transcript, since the transcript is only replaced at the end.
+
 ## Memory Tiers
 
 [memory_tier.rs](../frontend/src-tauri/src/memory_tier.rs) picks a tier from total RAM on first run: under 12 GB is **Lite**, under 22 GB is **Standard**, and anything larger is **Max**. The user can choose a tier under Settings > General; the choice is saved in `memory_tier.json` through the store plugin.

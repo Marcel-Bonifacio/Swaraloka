@@ -51,6 +51,7 @@ pub mod openrouter;
 pub mod parakeet_engine;
 pub mod state;
 pub mod summary;
+pub mod tuning;
 pub mod tray;
 pub mod utils;
 pub mod whisper_engine;
@@ -561,6 +562,7 @@ pub fn run() {
 
             // Load the memory tier before anything picks models or limits.
             memory_tier::init(_app.handle());
+            tuning::init(_app.handle());
 
             log::info!("Starting application...");
 
@@ -804,6 +806,11 @@ pub fn run() {
             openrouter::get_openrouter_models,
             memory_tier::get_memory_tier,
             memory_tier::set_memory_tier,
+            tuning::tuning_get_settings,
+            tuning::tuning_set_words,
+            tuning::tuning_set_second_pass,
+            tuning::tuning_start_second_pass,
+            tuning::tuning_second_pass_status,
             audio::recording_preferences::get_recording_preferences,
             audio::recording_preferences::set_recording_preferences,
             audio::recording_preferences::get_default_recordings_folder_path,

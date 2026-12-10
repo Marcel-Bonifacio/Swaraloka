@@ -151,6 +151,12 @@ export function installTauriMock(): void {
     return id;
   };
 
+  let tuning: {
+    words: { term: string; heardAs: string[] }[];
+    secondPass: { provider: string; model: string } | null;
+  } = { words: [{ term: 'Swaraloka', heardAs: ['swara loka'] }], secondPass: null };
+  let secondPassFor: string | null = null;
+
   const emit = (event: string, payload?: unknown) => {
     for (const id of listeners.get(event) ?? []) {
       callbacks.get(id)?.({ event, id, payload });
@@ -747,6 +753,31 @@ export function installTauriMock(): void {
       return { meeting_id: meetingId, message: 'Retranscription started' };
     },
     cancel_retranscription_command: () => null,
+
+    // Transcription tuning: vocabulary and the second pass
+    tuning_get_settings: () => tuning,
+    tuning_set_words: ({ words }) => {
+      tuning = { ...tuning, words: (words as typeof tuning.words).filter((w) => w.term.trim()) };
+      return tuning;
+    },
+    tuning_set_second_pass: ({ secondPass }) => {
+      tuning = { ...tuning, secondPass: (secondPass as typeof tuning.secondPass) ?? null };
+      return tuning;
+    },
+    tuning_second_pass_status: () => secondPassFor,
+    tuning_start_second_pass: ({ meetingId }) => {
+      if (!tuning.secondPass) return false;
+      secondPassFor = meetingId as string;
+      void (async () => {
+        for (const p of [10, 40, 70, 100]) {
+          await sleep(900);
+          emit('retranscription-progress', { meeting_id: meetingId, stage: 'transcribing', progress_percentage: p, message: `Transcribing audio (${p}%)` });
+        }
+        secondPassFor = null;
+        emit('retranscription-complete', { meeting_id: meetingId, segments_count: findMeeting(meetingId as string)?.transcripts.length ?? 0, duration_seconds: 300, language: null });
+      })();
+      return true;
+    },
 
     // Audio level monitoring (synthetic levels are not generated)
     start_audio_level_monitoring: () => null,

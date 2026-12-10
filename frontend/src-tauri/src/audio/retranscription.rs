@@ -87,6 +87,23 @@ pub fn cancel_retranscription() {
     RETRANSCRIPTION_CANCELLED.store(true, Ordering::SeqCst);
 }
 
+/// Stops a re-transcription so a new recording can have the speech model. The meeting keeps
+/// its previous transcript. Waits up to 20 seconds for the current segment to finish.
+pub async fn stop_for_recording() -> std::result::Result<(), String> {
+    if !is_retranscription_in_progress() {
+        return Ok(());
+    }
+    info!("Stopping re-transcription to start a recording");
+    cancel_retranscription();
+    for _ in 0..200 {
+        if !is_retranscription_in_progress() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    Err("Swaraloka is still finishing a transcript. Try again in a moment.".to_string())
+}
+
 /// Start retranscription of a meeting's audio
 pub async fn start_retranscription<R: Runtime>(
     app: AppHandle<R>,
@@ -139,7 +156,7 @@ pub async fn start_retranscription<R: Runtime>(
 
 /// Find audio file in meeting folder
 /// Tries common names first, then scans for any file with an audio extension
-fn find_audio_file(folder: &Path) -> Result<PathBuf> {
+pub(crate) fn find_audio_file(folder: &Path) -> Result<PathBuf> {
     let candidates = [
         "audio.mp4", "audio.m4a", "audio.wav", "audio.mp3",
         "audio.flac", "audio.ogg", "recording.mp4",
@@ -384,6 +401,7 @@ async fn run_retranscription<R: Runtime>(
                 .map_err(|e| anyhow!("Whisper transcription failed on segment {}: {}", i, e))?;
             (text, conf)
         };
+        let text = crate::tuning::apply(&text);
 
         // Skip empty transcripts
         let trimmed = text.trim();

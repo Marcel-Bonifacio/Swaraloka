@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Spinner } from "@/components/ui/spinner";
 import { useConfig } from "@/contexts/ConfigContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
+import { useSecondPass } from "@/hooks/useSecondPass";
 import { parseSummaryContent } from "@/lib/summary-content";
 
 interface MeetingDetailsResponse {
@@ -49,6 +50,9 @@ function MeetingDetailsContent() {
     refetch,
     error: transcriptError,
   } = usePaginatedTranscripts({ meetingId: meetingId || '' });
+
+  // A second pass started after recording replaces the transcript; the summary waits for it.
+  const secondPass = useSecondPass(meetingId, source === 'recording', refetch);
 
   // Check if gemma3:1b model is available in Ollama
   const checkForGemmaModel = useCallback(async (): Promise<boolean> => {
@@ -238,7 +242,8 @@ function MeetingDetailsContent() {
         meetingSummary === null &&
         meetingDetails.transcripts &&
         meetingDetails.transcripts.length > 0 &&
-        !hasCheckedAutoGen
+        !hasCheckedAutoGen &&
+        secondPass === 'idle'
       ) {
         console.log('No summary found, checking for auto-generation...');
         await setupAutoGeneration();
@@ -246,7 +251,7 @@ function MeetingDetailsContent() {
     };
 
     checkAutoGen();
-  }, [meetingDetails, meetingSummary, summaryResponse, isLoading, hasCheckedAutoGen, setupAutoGeneration]);
+  }, [meetingDetails, meetingSummary, summaryResponse, isLoading, hasCheckedAutoGen, setupAutoGeneration, secondPass]);
 
   if (error) {
     const noMeeting = !meetingId || meetingId === 'intro-call';

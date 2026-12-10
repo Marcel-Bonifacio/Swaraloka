@@ -9,6 +9,7 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useRecordingState, RecordingStatus } from '@/contexts/RecordingStateContext';
 import { storageService } from '@/services/storageService';
 import { transcriptService } from '@/services/transcriptService';
+import { startSecondPass } from '@/lib/tuning';
 import {
   applyPinnedSummaryLanguageToMeeting,
   detectAndCacheSummaryLanguage,
@@ -293,6 +294,9 @@ export function useRecordingStop(
 
           // Mark meeting as saved in IndexedDB (for recovery system)
           await markMeetingAsSaved();
+
+          // Transcribe the recording again with the second-pass model, if one is chosen.
+          await startSecondPass(meetingId, folderPath);
 
           // Clean up session storage
           sessionStorage.removeItem('last_recording_folder_path');

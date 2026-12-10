@@ -24,6 +24,7 @@ The name comes from Sanskrit: *swara* (voice, tone) and *loka* (world, place).
 - **Transcribes on your computer.** Choose [Whisper](https://github.com/ggerganov/whisper.cpp) or [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). The transcript appears while you record. Pick the spoken language, or let the model detect it.
 - **Summarizes with the model you pick.** A built-in local model, [Ollama](https://ollama.com) on your own machine, or a cloud provider with your own key: OpenAI, Anthropic, Groq, OpenRouter, or any OpenAI-compatible endpoint.
 - **Uses templates.** Templates cover a standard meeting, a daily standup, a project sync, a retrospective, a sales or client call, and a therapy session. You can edit a summary after it is written.
+- **Learns your words.** Add names and terms, and the ways they tend to be misheard, so transcripts spell them your way. Optionally, a second, more accurate model transcribes each recording again after the meeting, before the summary is written.
 - **Imports recordings.** Transcribe an existing MP4, M4A, WAV, MP3, FLAC, OGG, AAC, MKV, WebM or WMA file, or re-transcribe a meeting with another model or language.
 - **Keeps a searchable library.** Meetings live in a local SQLite database and can be searched by transcript text.
 - **Recovers interrupted recordings.** Audio is saved in checkpoints, so a crash or power cut does not lose the meeting.

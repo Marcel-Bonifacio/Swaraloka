@@ -595,6 +595,7 @@ async fn run_import<R: Runtime>(
                 .map_err(|e| anyhow!("Whisper transcription failed on segment {}: {}", i, e))?;
             (text, conf)
         };
+        let text = crate::tuning::apply(&text);
 
         let trimmed = text.trim();
         if !trimmed.is_empty() {

@@ -436,6 +436,9 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         meeting_name.is_some()
     );
 
+    // A re-transcription would otherwise share (and swap) the speech model with this recording.
+    super::retranscription::stop_for_recording().await?;
+
     #[cfg(target_os = "linux")]
     let start_generation = START_GENERATION.load(Ordering::SeqCst);
     let engine_lifecycle_guard = super::common::acquire_engine_lifecycle_lock().await;
@@ -669,6 +672,9 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         system_device_name.is_some(),
         meeting_name.is_some()
     );
+
+    // A re-transcription would otherwise share (and swap) the speech model with this recording.
+    super::retranscription::stop_for_recording().await?;
 
     #[cfg(target_os = "linux")]
     let start_generation = START_GENERATION.load(Ordering::SeqCst);

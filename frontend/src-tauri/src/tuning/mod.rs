@@ -1,0 +1,269 @@
+//! Transcription tuning: a custom vocabulary, and an optional second, more accurate pass over
+//! each recording once the meeting is saved.
+
+pub mod vocabulary;
+
+use log::{info, warn};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::{Mutex, RwLock};
+use tauri::{AppHandle, Runtime};
+use tauri_plugin_store::StoreExt;
+
+use vocabulary::Prepared;
+pub use vocabulary::Word;
+
+const STORE_FILE: &str = "transcription-tuning.json";
+const STORE_KEY: &str = "settings";
+
+/// The model the second pass uses. `provider` is "whisper" or "parakeet".
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SecondPass {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub words: Vec<Word>,
+    pub second_pass: Option<SecondPass>,
+}
+
+static SETTINGS: RwLock<Settings> = RwLock::new(Settings {
+    words: Vec::new(),
+    second_pass: None,
+});
+static PREPARED: RwLock<Option<Prepared>> = RwLock::new(None);
+/// The meeting the second pass is working on, if one is running.
+static SECOND_PASS_FOR: Mutex<Option<String>> = Mutex::new(None);
+
+fn settings() -> Settings {
+    SETTINGS.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn remember(settings: Settings) {
+    *PREPARED.write().unwrap_or_else(|e| e.into_inner()) = Some(Prepared::new(&settings.words));
+    *SETTINGS.write().unwrap_or_else(|e| e.into_inner()) = settings;
+}
+
+fn with_prepared<T>(f: impl FnOnce(&Prepared) -> T, otherwise: T) -> T {
+    match PREPARED.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(prepared) => f(prepared),
+        None => otherwise,
+    }
+}
+
+/// The Whisper prompt built from the vocabulary, if there is one.
+pub fn whisper_prompt() -> Option<String> {
+    with_prepared(|p| p.prompt().map(str::to_string), None)
+}
+
+/// Applies the vocabulary's spellings to a piece of transcript.
+pub fn apply(text: &str) -> String {
+    with_prepared(|p| p.apply(text), text.to_string())
+}
+
+/// True when Whisper returned its prompt instead of speech.
+pub fn is_prompt_echo(text: &str) -> bool {
+    with_prepared(|p| p.is_prompt_echo(text), false)
+}
+
+fn check_second_pass(choice: &SecondPass) -> Result<(), String> {
+    let model_ok = !choice.model.is_empty()
+        && choice.model.len() <= 100
+        && choice
+            .model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        && !choice.model.contains("..");
+    if !matches!(choice.provider.as_str(), "whisper" | "parakeet") || !model_ok {
+        return Err("That model can't be used for a second pass.".into());
+    }
+    Ok(())
+}
+
+/// Reads one field at a time, so a damaged entry doesn't lose the rest.
+fn from_value(value: serde_json::Value) -> Settings {
+    let words = value
+        .get("words")
+        .and_then(|w| serde_json::from_value::<Vec<Word>>(w.clone()).ok())
+        .map(vocabulary::clean)
+        .unwrap_or_default();
+    let second_pass = value
+        .get("secondPass")
+        .and_then(|s| serde_json::from_value::<SecondPass>(s.clone()).ok())
+        .filter(|s| check_second_pass(s).is_ok());
+    Settings { words, second_pass }
+}
+
+/// Loads the saved settings. Called once at startup.
+pub fn init<R: Runtime>(app: &AppHandle<R>) {
+    let loaded = match app.store(STORE_FILE) {
+        Ok(store) => store.get(STORE_KEY).map(from_value).unwrap_or_default(),
+        Err(e) => {
+            warn!("Couldn't open the transcription tuning settings: {e}");
+            Settings::default()
+        }
+    };
+    info!(
+        "Transcription tuning: {} vocabulary terms, second pass {}",
+        loaded.words.len(),
+        if loaded.second_pass.is_some() {
+            "on"
+        } else {
+            "off"
+        }
+    );
+    remember(loaded);
+}
+
+fn save<R: Runtime>(app: &AppHandle<R>, settings: Settings) -> Result<Settings, String> {
+    let store = app.store(STORE_FILE).map_err(|e| e.to_string())?;
+    let value = serde_json::to_value(&settings).map_err(|e| e.to_string())?;
+    store.set(STORE_KEY, value);
+    store
+        .save()
+        .map_err(|e| format!("Couldn't save the settings: {e}"))?;
+    remember(settings.clone());
+    Ok(settings)
+}
+
+static SAVE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[tauri::command]
+pub async fn tuning_get_settings() -> Settings {
+    settings()
+}
+
+#[tauri::command]
+pub async fn tuning_set_words<R: Runtime>(
+    app: AppHandle<R>,
+    words: Vec<Word>,
+) -> Result<Settings, String> {
+    let _lock = SAVE_LOCK.lock().await;
+    let mut next = settings();
+    next.words = vocabulary::clean(words);
+    save(&app, next)
+}
+
+#[tauri::command]
+pub async fn tuning_set_second_pass<R: Runtime>(
+    app: AppHandle<R>,
+    second_pass: Option<SecondPass>,
+) -> Result<Settings, String> {
+    if let Some(choice) = &second_pass {
+        check_second_pass(choice)?;
+    }
+    let _lock = SAVE_LOCK.lock().await;
+    let mut next = settings();
+    next.second_pass = second_pass;
+    save(&app, next)
+}
+
+/// The meeting the second pass is working on, if any.
+#[tauri::command]
+pub async fn tuning_second_pass_status() -> Option<String> {
+    SECOND_PASS_FOR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Starts the second pass for a just-saved meeting. Returns false when it doesn't apply: no
+/// second pass chosen, no recording in the folder, or a recording or another transcript job
+/// already running. Progress and the result arrive as the usual re-transcription events.
+#[tauri::command]
+pub async fn tuning_start_second_pass<R: Runtime>(
+    app: AppHandle<R>,
+    meeting_id: String,
+    folder_path: String,
+) -> Result<bool, String> {
+    let Some(choice) = settings().second_pass else {
+        return Ok(false);
+    };
+    if crate::audio::recording_commands::is_recording().await
+        || crate::audio::retranscription::is_retranscription_in_progress()
+    {
+        info!("Second pass skipped: the speech model is in use");
+        return Ok(false);
+    }
+    let folder = Path::new(&folder_path);
+    if !folder.is_absolute() || crate::audio::retranscription::find_audio_file(folder).is_err() {
+        info!("Second pass skipped: no recording saved for this meeting");
+        return Ok(false);
+    }
+
+    *SECOND_PASS_FOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(meeting_id.clone());
+    let language = (choice.provider == "whisper")
+        .then(crate::get_language_preference_internal)
+        .flatten()
+        .filter(|l| l != "auto");
+    info!(
+        "Second pass started with {} {}",
+        choice.provider, choice.model
+    );
+    tauri::async_runtime::spawn(async move {
+        let result = crate::audio::retranscription::start_retranscription(
+            app,
+            meeting_id,
+            folder_path,
+            language,
+            Some(choice.model),
+            Some(choice.provider),
+        )
+        .await;
+        *SECOND_PASS_FOR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        match result {
+            Ok(_) => info!("Second pass finished"),
+            Err(e) => warn!("Second pass stopped: {e}"),
+        }
+    });
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_pass_accepts_only_known_providers_and_plain_model_names() {
+        let ok = |provider: &str, model: &str| {
+            check_second_pass(&SecondPass {
+                provider: provider.into(),
+                model: model.into(),
+            })
+            .is_ok()
+        };
+        assert!(ok("whisper", "large-v3-turbo"));
+        assert!(ok("parakeet", "parakeet-tdt-0.6b-v3-int8"));
+        assert!(!ok("openai", "whisper-1"));
+        assert!(!ok("whisper", ""));
+        assert!(!ok("whisper", "../../etc/passwd"));
+        assert!(!ok("whisper", "a/b"));
+    }
+
+    #[test]
+    fn damaged_settings_keep_what_still_reads() {
+        let s = from_value(serde_json::json!({
+            "words": [{"term": " Swaraloka ", "heardAs": ["swara loka"]}],
+            "secondPass": {"provider": "nope", "model": "x"}
+        }));
+        assert_eq!(
+            s.words,
+            vec![Word {
+                term: "Swaraloka".into(),
+                heard_as: vec!["swara loka".into()]
+            }]
+        );
+        assert!(s.second_pass.is_none());
+
+        let s = from_value(
+            serde_json::json!({"words": "broken", "secondPass": {"provider": "whisper", "model": "small"}}),
+        );
+        assert!(s.words.is_empty());
+        assert_eq!(s.second_pass.unwrap().model, "small");
+        assert!(from_value(serde_json::json!(null)).words.is_empty());
+    }
+}
