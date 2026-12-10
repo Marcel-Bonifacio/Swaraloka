@@ -75,7 +75,7 @@ The web view renders; Rust owns files, settings, secrets and network calls. Keep
 
 The mixed audio has two consumers with different requirements:
 
-- **Recording:** mixed audio is sent to [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs), which uses incremental saving and tracks recording metadata and transcript segments.
+- **Recording:** mixed audio is sent to [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs), which uses incremental saving and tracks recording metadata and transcript segments. Every 30 seconds [encode.rs](../frontend/src-tauri/src/audio/encode.rs) has the bundled FFmpeg write a checkpoint, and stopping joins them into `audio.mp4` without re-encoding. Recordings are mono Opus at 32 kbps in MP4 (about 15 MB an hour of speech); if the FFmpeg build lacks libopus they fall back to AAC at 192 kbps (about 88 MB an hour), the format of earlier recordings. Symphonia has no Opus decoder, so [decoder.rs](../frontend/src-tauri/src/audio/decoder.rs) has FFmpeg convert a file to a temporary WAV whenever Symphonia reads the container but can't decode its codec.
 - **Transcription:** [vad.rs](../frontend/src-tauri/src/audio/vad.rs) selects speech segments and resamples them for the transcription workers. Silence filtering must not remove audio from the recording output.
 
 The input-processing target is 48 kHz; VAD-selected transcription segments are sent at 16 kHz. Timing and buffering settings belong to the implementation, so inspect the current code rather than assuming a fixed mixing-window duration. During shutdown, the pipeline drains its channel and flushes remaining speech before completing.

@@ -31,6 +31,7 @@ The name comes from Sanskrit: *swara* (voice, tone) and *loka* (world, place).
 - **Keeps a searchable library.** Meetings live in a local SQLite database and can be searched by transcript text.
 - **Answers questions about past meetings.** Ask what was decided or who agreed to what. The answer comes from the built-in model or Ollama and cites the transcript and summary passages it used, so nothing leaves your computer.
 - **Recovers interrupted recordings.** Audio is saved in checkpoints, so a crash or power cut does not lose the meeting.
+- **Keeps recordings small.** Meetings are saved as Opus audio, about 15 MB an hour.
 - **Forgets on a schedule.** Delete meetings or only their recordings after a time you choose, encrypt the meetings database with a key kept in the Keychain or Windows Credential Manager, and see a log of deletions, summaries and setting changes.
 
 ## How it works

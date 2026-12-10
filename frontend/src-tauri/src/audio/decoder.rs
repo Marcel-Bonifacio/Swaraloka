@@ -1,6 +1,7 @@
 // Audio file decoder for retranscription feature
 // Uses Symphonia to decode MP4/AAC audio files, with ffmpeg fallback for
-// formats Symphonia can't handle (MKV, WebM, WMA)
+// formats Symphonia can't handle (MKV, WebM, WMA) and codecs it has no decoder
+// for (Opus, which recordings use)
 
 use anyhow::{anyhow, Result};
 use log::{debug, error, info, warn};
@@ -269,6 +270,40 @@ fn needs_ffmpeg_conversion(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// True when Symphonia reads the file's container but has no decoder for its
+/// audio codec, such as Opus recordings in MP4. A file Symphonia can't read at
+/// all is left to the normal path, so its error stays the same.
+fn has_undecodable_codec(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let Ok(probed) = symphonia::default::get_probe().format(
+        &hint,
+        mss,
+        &FormatOptions::default(),
+        &MetadataOptions::default(),
+    ) else {
+        return false;
+    };
+    let Some(track) = probed
+        .format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+    else {
+        return false;
+    };
+    matches!(
+        symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()),
+        Err(symphonia::core::errors::Error::Unsupported(_))
+    )
+}
+
 /// Convert an audio file to WAV using ffmpeg for formats Symphonia can't decode.
 ///
 /// Returns a `TempPath` that auto-deletes the temporary WAV file when dropped.
@@ -406,9 +441,9 @@ pub fn decode_audio_file_with_progress(
     // The _temp_wav_guard keeps the temp file alive until decoding completes,
     // then auto-deletes it when dropped (even on error/panic).
     let (_temp_wav_guard, decode_path): (Option<tempfile::TempPath>, Cow<'_, Path>) =
-        if needs_ffmpeg_conversion(path) {
+        if needs_ffmpeg_conversion(path) || has_undecodable_codec(path) {
             info!(
-                "Format requires ffmpeg pre-conversion: .{}",
+                "Format or codec requires ffmpeg pre-conversion: .{}",
                 path.extension()
                     .and_then(|e| e.to_str())
                     .unwrap_or("unknown")
