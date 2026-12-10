@@ -18,7 +18,7 @@ mock.module('@tauri-apps/api/core', () => ({ invoke: mock(async () => []) }));
 mock.module('sonner', () => ({ toast: { info: () => {}, error: () => {}, success: () => {}, warning: () => {} } }));
 let liveConfig: { modelConfig: ModelConfig; setModelConfig: (c: ModelConfig | ((p: ModelConfig) => ModelConfig)) => void } | undefined;
 mock.module('../../src/contexts/ConfigContext', () => ({
-  useConfig: () => ({ ...liveConfig, providerApiKeys: {}, updateProviderApiKey: () => {} }),
+  useConfig: () => ({ ...liveConfig, savedApiKeys: undefined, markApiKeySaved: () => {} }),
 }));
 mock.module('../../src/contexts/OllamaDownloadContext', () => ({
   useOllamaDownload: () => ({ isDownloading: () => false, getProgress: () => undefined, downloadingModels: new Set() }),

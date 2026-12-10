@@ -126,14 +126,10 @@ async fn find_speakers(
     pool: &SqlitePool,
     meeting_id: &str,
 ) -> anyhow::Result<FindResult> {
-    let folder: Option<String> =
-        sqlx::query_scalar("SELECT folder_path FROM meetings WHERE id = ?")
-            .bind(meeting_id)
-            .fetch_optional(pool)
-            .await?
-            .flatten();
-    let folder = folder.ok_or_else(|| anyhow::anyhow!("This meeting has no saved audio."))?;
-    let audio_path = crate::audio::retranscription::find_audio_file(std::path::Path::new(&folder))
+    let folder = crate::meeting_paths::for_meeting(pool, meeting_id)
+        .await
+        .map_err(|_| anyhow::anyhow!("This meeting has no saved audio."))?;
+    let audio_path = crate::audio::retranscription::find_audio_file(&folder)
         .map_err(|_| anyhow::anyhow!("This meeting has no saved audio."))?;
 
     let rows = sqlx::query(

@@ -5,9 +5,9 @@ pub mod vocabulary;
 
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+
 use std::sync::{Mutex, RwLock};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_store::StoreExt;
 
 use vocabulary::Prepared;
@@ -195,7 +195,6 @@ impl<R: Runtime> Drop for SecondPassRun<R> {
 pub async fn tuning_start_second_pass<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
-    folder_path: String,
 ) -> Result<bool, String> {
     let Some(choice) = settings().second_pass else {
         return Ok(false);
@@ -207,11 +206,16 @@ pub async fn tuning_start_second_pass<R: Runtime>(
         info!("Second pass skipped: the speech model is in use");
         return Ok(false);
     }
-    let folder = Path::new(&folder_path);
-    if !folder.is_absolute() || crate::audio::retranscription::find_audio_file(folder).is_err() {
+    // The folder comes from the meeting's saved record, checked to be in the recordings folder.
+    let folder = match app.try_state::<crate::state::AppState>() {
+        Some(state) => crate::meeting_paths::for_meeting(state.db_manager.pool(), &meeting_id).await.ok(),
+        None => None,
+    };
+    let Some(folder) = folder.filter(|f| crate::audio::retranscription::find_audio_file(f).is_ok()) else {
         info!("Second pass skipped: no recording saved for this meeting");
         return Ok(false);
-    }
+    };
+    let folder_path = folder.to_string_lossy().into_owned();
 
     *SECOND_PASS_FOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(meeting_id.clone());
     let language = (choice.provider == "whisper")

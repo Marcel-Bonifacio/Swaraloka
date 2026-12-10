@@ -28,17 +28,22 @@ import { BuiltInModelManager } from '@/components/BuiltInModelManager';
 import { useOllamaDownload } from '@/contexts/OllamaDownloadContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { isOllamaNotInstalledError } from '@/lib/utils';
+import { withoutKeys } from '@/lib/apiKeys';
 
 export interface ModelConfig {
   provider: 'ollama' | 'groq' | 'claude' | 'openai' | 'openrouter' | 'builtin-ai' | 'custom-openai';
   model: string;
   whisperModel: string;
+  /** A newly typed key on its way to being saved; empty in loaded configs. */
   apiKey?: string | null;
+  /** Whether a key is saved in the system keychain for `provider`. */
+  hasApiKey?: boolean;
   ollamaEndpoint?: string | null;
   // Custom OpenAI fields
   customOpenAIEndpoint?: string | null;
   customOpenAIModel?: string | null;
   customOpenAIApiKey?: string | null;
+  customOpenAIHasApiKey?: boolean;
   maxTokens?: number | null;
   temperature?: number | null;
   topP?: number | null;
@@ -150,8 +155,8 @@ export function ModelSettingsModal({
   const configContext = useConfig();
   const modelConfig = configContext?.modelConfig || propsModelConfig;
   const setModelConfig = configContext?.setModelConfig || propsSetModelConfig;
-  const providerApiKeys = configContext?.providerApiKeys;
-  const updateProviderApiKey = configContext?.updateProviderApiKey;
+  const savedApiKeys = configContext?.savedApiKeys;
+  const markApiKeySaved = configContext?.markApiKeySaved;
 
   // Picks write straight to the live config. In dialog use (onCancel set), closing
   // without saving (Cancel, Escape, clicking outside) puts back the config from open.
@@ -171,8 +176,9 @@ export function ModelSettingsModal({
 
   const [models, setModels] = useState<OllamaModel[]>([]);
   const [error, setError] = useState<string>('');
-  const [apiKey, setApiKey] = useState<string | null>(modelConfig.apiKey || null);
-  const [isApiKeyLocked, setIsApiKeyLocked] = useState<boolean>(!!modelConfig.apiKey?.trim());
+  // A newly typed key. Saved keys stay in the system keychain and never come back here.
+  const [apiKey, setApiKey] = useState<string | null>(null);
+  const [isApiKeyLocked, setIsApiKeyLocked] = useState<boolean>(false);
   const [openRouterModels, setOpenRouterModels] = useState<OpenRouterModel[]>([]);
   const [openRouterError, setOpenRouterError] = useState<string>('');
   const [isLoadingOpenRouter, setIsLoadingOpenRouter] = useState<boolean>(false);
@@ -190,7 +196,9 @@ export function ModelSettingsModal({
   // Custom OpenAI state
   const [customOpenAIEndpoint, setCustomOpenAIEndpoint] = useState<string>(modelConfig.customOpenAIEndpoint || '');
   const [customOpenAIModel, setCustomOpenAIModel] = useState<string>(modelConfig.customOpenAIModel || '');
-  const [customOpenAIApiKey, setCustomOpenAIApiKey] = useState<string>(modelConfig.customOpenAIApiKey || '');
+  const [customOpenAIApiKey, setCustomOpenAIApiKey] = useState<string>('');
+  const [customKeySaved, setCustomKeySaved] = useState<boolean>(Boolean(modelConfig.customOpenAIHasApiKey));
+  const [customKeyRemoved, setCustomKeyRemoved] = useState<boolean>(false);
   const [customMaxTokens, setCustomMaxTokens] = useState<string>(modelConfig.maxTokens?.toString() || '');
   const [customTemperature, setCustomTemperature] = useState<string>(modelConfig.temperature?.toString() || '');
   const [customTopP, setCustomTopP] = useState<string>(modelConfig.topP?.toString() || '');
@@ -245,18 +253,6 @@ export function ModelSettingsModal({
     return () => clearTimeout(timer);
   }, [ollamaEndpoint]);
 
-  const fetchApiKey = async (provider: string) => {
-    try {
-      const data = (await invoke('api_get_api_key', {
-        provider,
-      })) as string;
-      setApiKey(data || '');
-    } catch (err) {
-      console.error('Error fetching API key:', err);
-      setApiKey(null);
-    }
-  };
-
   // Auto-unlock when API key becomes empty, 
   useEffect(() => {
     const hasContent = !!apiKey?.trim();
@@ -281,6 +277,12 @@ export function ModelSettingsModal({
     modelConfig.provider === 'openai' ||
     modelConfig.provider === 'openrouter';
 
+  // Whether the selected provider already has a key in the system keychain.
+  const keySaved = savedApiKeys
+    ? Boolean(savedApiKeys[modelConfig.provider as keyof typeof savedApiKeys])
+    : Boolean(modelConfig.hasApiKey);
+  const typedKey = apiKey?.trim() || null;
+
   // Check if Ollama endpoint has changed but models haven't been fetched yet
   const ollamaEndpointChanged = modelConfig.provider === 'ollama' &&
     ollamaEndpoint.trim() !== lastFetchedEndpoint.trim();
@@ -292,7 +294,7 @@ export function ModelSettingsModal({
   );
 
   const isDoneDisabled =
-    (requiresApiKey && (!apiKey || (typeof apiKey === 'string' && !apiKey.trim()))) ||
+    (requiresApiKey && !typedKey && !keySaved) ||
     (modelConfig.provider === 'ollama' && ollamaEndpointChanged) ||
     isCustomOpenAIInvalid;
 
@@ -309,19 +311,6 @@ export function ModelSettingsModal({
         if (data && data.provider !== null) {
           setModelConfig(data);
 
-          // Fetch API key if not included in response and provider requires it
-          if (data.provider !== 'ollama' && !data.apiKey) {
-            try {
-              const apiKeyData = await invoke('api_get_api_key', {
-                provider: data.provider
-              }) as string;
-              data.apiKey = apiKeyData;
-              setApiKey(apiKeyData);
-            } catch (err) {
-              console.error('Failed to fetch API key:', err);
-            }
-          }
-
           // Sync ollamaEndpoint state with fetched config
           if (data.ollamaEndpoint) {
             setOllamaEndpoint(data.ollamaEndpoint);
@@ -336,7 +325,9 @@ export function ModelSettingsModal({
               if (customConfig) {
                 setCustomOpenAIEndpoint(customConfig.endpoint || '');
                 setCustomOpenAIModel(customConfig.model || '');
-                setCustomOpenAIApiKey(customConfig.apiKey || '');
+                setCustomOpenAIApiKey('');
+                setCustomKeySaved(Boolean(customConfig.hasApiKey));
+                setCustomKeyRemoved(false);
                 setCustomMaxTokens(customConfig.maxTokens?.toString() || '');
                 setCustomTemperature(customConfig.temperature?.toString() || '');
                 setCustomTopP(customConfig.topP?.toString() || '');
@@ -374,13 +365,15 @@ export function ModelSettingsModal({
       console.log('Syncing custom OpenAI fields from ConfigContext:', {
         endpoint: modelConfig.customOpenAIEndpoint,
         model: modelConfig.customOpenAIModel,
-        hasApiKey: !!modelConfig.customOpenAIApiKey,
+        hasApiKey: !!modelConfig.customOpenAIHasApiKey,
       });
 
       // Always sync from modelConfig (which comes from context if available)
       setCustomOpenAIEndpoint(modelConfig.customOpenAIEndpoint || '');
       setCustomOpenAIModel(modelConfig.customOpenAIModel || '');
-      setCustomOpenAIApiKey(modelConfig.customOpenAIApiKey || '');
+      setCustomOpenAIApiKey('');
+      setCustomKeySaved(Boolean(modelConfig.customOpenAIHasApiKey));
+      setCustomKeyRemoved(false);
       setCustomMaxTokens(modelConfig.maxTokens?.toString() || '');
       setCustomTemperature(modelConfig.temperature?.toString() || '');
       setCustomTopP(modelConfig.topP?.toString() || '');
@@ -389,7 +382,7 @@ export function ModelSettingsModal({
     modelConfig.provider,
     modelConfig.customOpenAIEndpoint,
     modelConfig.customOpenAIModel,
-    modelConfig.customOpenAIApiKey,
+    modelConfig.customOpenAIHasApiKey,
     modelConfig.maxTokens,
     modelConfig.temperature,
     modelConfig.topP
@@ -427,16 +420,11 @@ export function ModelSettingsModal({
     }
   }, [ollamaEndpoint, lastFetchedEndpoint, modelConfig.provider]);
 
-  // Sync local apiKey state when provider changes
+  // A key typed for one provider is never offered to another.
   useEffect(() => {
-    if (providerApiKeys && requiresApiKey && modelConfig.provider !== 'custom-openai') {
-      const correctKey = providerApiKeys[modelConfig.provider as keyof typeof providerApiKeys];
-      if (correctKey !== apiKey) {
-        setApiKey(correctKey || '');
-        setIsApiKeyLocked(!!correctKey?.trim());
-      }
-    }
-  }, [modelConfig.provider, providerApiKeys, requiresApiKey]);
+    setApiKey(null);
+    setIsApiKeyLocked(false);
+  }, [modelConfig.provider]);
 
   // Manual fetch function for Ollama models
   const fetchOllamaModels = async (silent = false) => {
@@ -551,14 +539,15 @@ export function ModelSettingsModal({
   };
 
   // Fetch OpenAI models from API
-  const loadOpenAIModels = async (key: string | null) => {
-    if (!key?.trim()) {
+  // With no typed key, Rust uses the saved one.
+  const loadOpenAIModels = async (key: string | null, saved: boolean) => {
+    if (!key?.trim() && !saved) {
       setOpenaiModels([]); // Will use fallback via modelOptions
       return;
     }
     setIsLoadingOpenAI(true);
     try {
-      const data = (await invoke('get_openai_models', { apiKey: key })) as OpenAIModel[];
+      const data = (await invoke('get_openai_models', { apiKey: key?.trim() || null })) as OpenAIModel[];
       setOpenaiModels(data.map((m) => m.id));
     } catch (err) {
       console.error('Error loading OpenAI models:', err);
@@ -569,14 +558,15 @@ export function ModelSettingsModal({
   };
 
   // Fetch Anthropic (Claude) models from API
-  const loadClaudeModels = async (key: string | null) => {
-    if (!key?.trim()) {
+  // With no typed key, Rust uses the saved one.
+  const loadClaudeModels = async (key: string | null, saved: boolean) => {
+    if (!key?.trim() && !saved) {
       setClaudeModels([]); // Will use fallback via modelOptions
       return;
     }
     setIsLoadingClaude(true);
     try {
-      const data = (await invoke('get_anthropic_models', { apiKey: key })) as AnthropicModel[];
+      const data = (await invoke('get_anthropic_models', { apiKey: key?.trim() || null })) as AnthropicModel[];
       setClaudeModels(data.map((m) => m.id));
     } catch (err) {
       console.error('Error loading Claude models:', err);
@@ -587,14 +577,15 @@ export function ModelSettingsModal({
   };
 
   // Fetch Groq models from API
-  const loadGroqModels = async (key: string | null) => {
-    if (!key?.trim()) {
+  // With no typed key, Rust uses the saved one.
+  const loadGroqModels = async (key: string | null, saved: boolean) => {
+    if (!key?.trim() && !saved) {
       setGroqModels([]); // Will use fallback via modelOptions
       return;
     }
     setIsLoadingGroq(true);
     try {
-      const data = (await invoke('get_groq_models', { apiKey: key })) as GroqModel[];
+      const data = (await invoke('get_groq_models', { apiKey: key?.trim() || null })) as GroqModel[];
       setGroqModels(data.map((m) => m.id));
     } catch (err) {
       console.error('Error loading Groq models:', err);
@@ -606,24 +597,24 @@ export function ModelSettingsModal({
 
   // Auto-fetch OpenAI models when provider is openai and we have an API key
   useEffect(() => {
-    if (modelConfig.provider === 'openai' && apiKey?.trim()) {
-      loadOpenAIModels(apiKey);
+    if (modelConfig.provider === 'openai' && (typedKey || keySaved)) {
+      loadOpenAIModels(typedKey, keySaved);
     }
-  }, [modelConfig.provider, apiKey]);
+  }, [modelConfig.provider, typedKey, keySaved]);
 
   // Auto-fetch Claude models when provider is claude and we have an API key
   useEffect(() => {
-    if (modelConfig.provider === 'claude' && apiKey?.trim()) {
-      loadClaudeModels(apiKey);
+    if (modelConfig.provider === 'claude' && (typedKey || keySaved)) {
+      loadClaudeModels(typedKey, keySaved);
     }
-  }, [modelConfig.provider, apiKey]);
+  }, [modelConfig.provider, typedKey, keySaved]);
 
   // Auto-fetch Groq models when provider is groq and we have an API key
   useEffect(() => {
-    if (modelConfig.provider === 'groq' && apiKey?.trim()) {
-      loadGroqModels(apiKey);
+    if (modelConfig.provider === 'groq' && (typedKey || keySaved)) {
+      loadGroqModels(typedKey, keySaved);
     }
-  }, [modelConfig.provider, apiKey]);
+  }, [modelConfig.provider, typedKey, keySaved]);
 
   // Restore cached model when async model lists become available
   useEffect(() => {
@@ -642,18 +633,23 @@ export function ModelSettingsModal({
   }, [models, openRouterModels, builtinAiModels, openaiModels, claudeModels, groqModels, modelConfig.provider]);
 
   const handleSave = async () => {
+    // Rust drops a saved key when the server address moves to another origin, so ask it.
+    let customHasKey = false;
     // For custom-openai provider, save the custom config first
     if (modelConfig.provider === 'custom-openai') {
       try {
         await invoke('api_save_custom_openai_config', {
           endpoint: customOpenAIEndpoint.trim(),
           apiKey: customOpenAIApiKey.trim() || null,
+          removeApiKey: customKeyRemoved && !customOpenAIApiKey.trim(),
           model: customOpenAIModel.trim(),
           maxTokens: customMaxTokens ? parseInt(customMaxTokens, 10) : null,
           temperature: customTemperature ? parseFloat(customTemperature) : null,
           topP: customTopP ? parseFloat(customTopP) : null,
         });
         console.log('Custom OpenAI config saved successfully');
+        const saved = await invoke<{ hasApiKey?: boolean } | null>('api_get_custom_openai_config').catch(() => null);
+        customHasKey = Boolean(saved?.hasApiKey);
       } catch (err) {
         console.error('Failed to save custom OpenAI config:', err);
         toast.error("Couldn't save the server settings.");
@@ -663,22 +659,31 @@ export function ModelSettingsModal({
 
     const updatedConfig = {
       ...modelConfig,
-      apiKey: typeof apiKey === 'string' ? apiKey.trim() || null : null,
+      apiKey: typedKey,
+      hasApiKey: requiresApiKey ? keySaved || !!typedKey : false,
       ollamaEndpoint: modelConfig.provider === 'ollama'
         ? (ollamaEndpoint.trim() || null)
         : (modelConfig.ollamaEndpoint || null),
       // Include custom OpenAI fields
       customOpenAIEndpoint: modelConfig.provider === 'custom-openai' ? customOpenAIEndpoint.trim() : null,
       customOpenAIModel: modelConfig.provider === 'custom-openai' ? customOpenAIModel.trim() : null,
-      customOpenAIApiKey: modelConfig.provider === 'custom-openai' && customOpenAIApiKey.trim() ? customOpenAIApiKey.trim() : null,
+      customOpenAIApiKey: null,
+      customOpenAIHasApiKey: modelConfig.provider === 'custom-openai' ? customHasKey : false,
       maxTokens: modelConfig.provider === 'custom-openai' && customMaxTokens ? parseInt(customMaxTokens, 10) : null,
       temperature: modelConfig.provider === 'custom-openai' && customTemperature ? parseFloat(customTemperature) : null,
       topP: modelConfig.provider === 'custom-openai' && customTopP ? parseFloat(customTopP) : null,
       // For custom-openai, use the customOpenAIModel as the model field
       model: modelConfig.provider === 'custom-openai' ? customOpenAIModel.trim() : modelConfig.model,
     };
-    setModelConfig(updatedConfig);
-    configOnOpen.current = updatedConfig;
+    // The typed key goes to Rust through onSave only; local state never keeps it.
+    setModelConfig(withoutKeys(updatedConfig));
+    configOnOpen.current = withoutKeys(updatedConfig);
+    setApiKey(null);
+    if (modelConfig.provider === 'custom-openai') {
+      setCustomOpenAIApiKey('');
+      setCustomKeySaved(!!updatedConfig.customOpenAIHasApiKey);
+      setCustomKeyRemoved(false);
+    }
     console.log('ModelSettingsModal - handleSave - Updated ModelConfig:', { provider: updatedConfig.provider, model: updatedConfig.model });
 
     // Persist confirmed model choice to per-provider cache
@@ -688,9 +693,8 @@ export function ModelSettingsModal({
       localStorage.setItem('providerModelMap', JSON.stringify(map));
     }
 
-    // Update provider-specific key in context
-    if (updateProviderApiKey && updatedConfig.apiKey && updatedConfig.provider !== 'custom-openai') {
-      updateProviderApiKey(updatedConfig.provider, updatedConfig.apiKey);
+    if (markApiKeySaved && updatedConfig.apiKey && updatedConfig.provider !== 'custom-openai') {
+      markApiKeySaved(updatedConfig.provider, true);
     }
 
     onSave(updatedConfig);
@@ -832,7 +836,7 @@ export function ModelSettingsModal({
       provider,
       model,
     });
-    // The API key follows via the providerApiKeys effect.
+    // Whether a key is saved follows from savedApiKeys.
 
     if (provider === 'openrouter') {
       loadOpenRouterModels();
@@ -847,7 +851,9 @@ export function ModelSettingsModal({
         if (config) {
           setCustomOpenAIEndpoint(config.endpoint || '');
           setCustomOpenAIModel(config.model || '');
-          setCustomOpenAIApiKey(config.apiKey || '');
+          setCustomOpenAIApiKey('');
+          setCustomKeySaved(Boolean(config.hasApiKey));
+          setCustomKeyRemoved(false);
           setCustomMaxTokens(config.maxTokens?.toString() || '');
           setCustomTemperature(config.temperature?.toString() || '');
           setCustomTopP(config.topP?.toString() || '');
@@ -1027,7 +1033,7 @@ export function ModelSettingsModal({
           <SettingsRow
             label="API key"
             htmlFor={apiKeyId}
-            description="Stored on this computer and used only for your summaries."
+            description="Kept in the system keychain and used only for your summaries."
             control={
               <SecretInput
                 id={apiKeyId}
@@ -1035,6 +1041,7 @@ export function ModelSettingsModal({
                 onChange={setApiKey}
                 locked={isApiKeyLocked}
                 onLockedChange={setIsApiKeyLocked}
+                saved={keySaved}
                 placeholder="Paste API key"
                 className="w-64"
               />
@@ -1142,12 +1149,14 @@ export function ModelSettingsModal({
             <SettingsRow
               label="API key"
               htmlFor={customApiKeyId}
-              description="Optional. Leave empty if the server doesn't need one."
+              description="Optional. A saved key is only ever sent to the server it was saved for."
               control={
                 <SecretInput
                   id={customApiKeyId}
                   value={customOpenAIApiKey}
                   onChange={setCustomOpenAIApiKey}
+                  saved={customKeySaved && !customKeyRemoved}
+                  onRemove={() => setCustomKeyRemoved(true)}
                   placeholder="Optional"
                   className="w-64"
                 />

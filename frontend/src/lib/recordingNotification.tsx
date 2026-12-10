@@ -40,9 +40,8 @@ export function dismissRecordingNotification(): void {
 export async function showRecordingNotification(): Promise<void> {
   const ticket = generation;
   try {
-    const { Store } = await import('@tauri-apps/plugin-store');
-    const store = await Store.load('preferences.json');
-    const showNotification = (await store.get<boolean>('show_recording_notification')) ?? true;
+    const { getUiPreference } = await import('@/lib/uiPreferences');
+    const showNotification = (await getUiPreference('show_recording_notification')) ?? true;
     if (!showNotification) return;
     // The recording stopped (or another reminder started) while the preference was loading.
     if (ticket !== generation) return;
@@ -76,10 +75,8 @@ export async function showRecordingNotification(): Promise<void> {
             onClick={async () => {
               if (dontShowAgain) {
                 try {
-                  const { Store } = await import('@tauri-apps/plugin-store');
-                  const prefs = await Store.load('preferences.json');
-                  await prefs.set('show_recording_notification', false);
-                  await prefs.save();
+                  const { setUiPreference } = await import('@/lib/uiPreferences');
+                  await setUiPreference('show_recording_notification', false);
                 } catch (error) {
                   console.error('Failed to save recording notification preference:', error);
                 }

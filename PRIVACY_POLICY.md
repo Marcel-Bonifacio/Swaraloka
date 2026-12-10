@@ -8,7 +8,7 @@ Swaraloka is a desktop application that runs on your own computer. This policy d
 - Transcription runs on your device with a local Whisper or Parakeet model.
 - The data stays under your control: you can open the folders from the app's settings and delete them at any time.
 - Deleting a meeting removes its transcript, summary, notes and recording. Under Settings › Privacy you can have meetings, or only their recordings, deleted after a time you choose.
-- You can encrypt the meetings database (transcripts, summaries, notes and API keys). The key is random and kept in the macOS Keychain or Windows Credential Manager. Each meeting folder still holds the recording and a copy of the transcript as ordinary files; FileVault or BitLocker protects those. Deleted files can remain readable in free disk space until it is reused, which disk encryption also covers.
+- You can encrypt the meetings database (transcripts, summaries and notes). The key is random and kept in the macOS Keychain or Windows Credential Manager. Each meeting folder still holds the recording and a copy of the transcript as ordinary files; FileVault or BitLocker protects those. Deleted files can remain readable in free disk space until it is reused, which disk encryption also covers.
 - Settings › Privacy shows an activity log of deletions, summaries, model downloads and setting changes, with the name of any provider a transcript was sent to. It never holds what was said, and it stays on your computer unless you export it.
 
 ## No telemetry, no analytics, no account
@@ -31,7 +31,7 @@ Audio recordings are never uploaded by Swaraloka.
 
 ## API keys
 
-API keys you enter for summary providers are stored on your computer so the app can call those providers for you. They are only sent to the provider they belong to.
+API keys you enter for summary or transcription providers are kept in your system's password store (Keychain on macOS, Credential Manager on Windows, the Secret Service on Linux), not in the meetings database. Once saved, a key isn't shown again; Settings only says that one is saved. A key is only sent to the provider it belongs to, and a key for your own OpenAI-compatible server only to the server address it was saved for.
 
 ## Changes
 

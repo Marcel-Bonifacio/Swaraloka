@@ -342,6 +342,10 @@ pub async fn load_recording_preferences<R: Runtime>(
         }
     }
 
+    // Recordings always go to the recordings folder; a value in the store (which the web view
+    // could once write) never moves where the app creates, opens or deletes folders.
+    prefs.save_folder = get_default_recordings_folder();
+
     info!("Loaded recording preferences: save_folder={:?}, auto_save={}, format={}, mic={:?}, system={:?}",
           prefs.save_folder, prefs.auto_save, prefs.file_format,
           prefs.preferred_mic_device, prefs.preferred_system_device);
@@ -363,6 +367,8 @@ pub async fn save_recording_preferences<R: Runtime>(
         .map_err(|e| anyhow::anyhow!("Failed to access store: {}", e))?;
 
     let mut normalized = preferences.clone();
+    // The recordings folder isn't a setting the web view can change.
+    normalized.save_folder = get_default_recordings_folder();
     if let Some(value) = store.get("preferences") {
         if let Ok(saved) = serde_json::from_value::<RecordingPreferences>(value) {
             for (index, unchanged) in [
@@ -411,7 +417,7 @@ pub async fn save_recording_preferences<R: Runtime>(
     }
 
     // Ensure the directory exists
-    ensure_recordings_directory(&preferences.save_folder)?;
+    ensure_recordings_directory(&get_default_recordings_folder())?;
 
     Ok(())
 }

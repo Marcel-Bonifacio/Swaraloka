@@ -46,6 +46,7 @@ pub mod database;
 pub mod export;
 pub mod folders;
 pub mod meeting_detection;
+pub mod meeting_paths;
 pub mod memory_tier;
 pub mod memory_watchdog;
 pub mod notifications;
@@ -56,6 +57,7 @@ pub mod anthropic;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
+pub mod secrets;
 pub mod speakers;
 pub mod privacy;
 pub mod state;
@@ -63,6 +65,7 @@ pub mod summary;
 pub mod tuning;
 pub mod webhooks;
 pub mod tray;
+pub mod ui_preferences;
 pub mod utils;
 pub mod whisper_engine;
 
@@ -348,17 +351,8 @@ async fn stop_recording<R: Runtime>(app: AppHandle<R>, args: RecordingArgs) -> R
             RECORDING_FLAG.store(false, Ordering::SeqCst);
             tray::update_tray_menu(&app);
 
-            // Create the save directory if it doesn't exist
-            if let Some(parent) = std::path::Path::new(&args.save_path).parent() {
-                if !parent.exists() {
-                    log_info!("Creating directory: {:?}", parent);
-                    if let Err(e) = std::fs::create_dir_all(parent) {
-                        let err_msg = format!("Failed to create save directory: {}", e);
-                        log_error!("{}", err_msg);
-                        return Err(err_msg);
-                    }
-                }
-            }
+            // The recording is saved by the audio pipeline into a folder it chose; `save_path`
+            // from the web view is not used to create anything.
 
             // Show recording stopped notification through NotificationManager
             // This respects user's notification preferences
@@ -805,12 +799,14 @@ pub fn run() {
             api::api_search_transcripts,
             api::api_get_model_config,
             api::api_save_model_config,
-            api::api_get_api_key,
+            api::api_has_api_key,
+            ui_preferences::ui_preference_get,
+            ui_preferences::ui_preference_set,
             // api::api_get_auto_generate_setting,
             // api::api_save_auto_generate_setting,
             api::api_get_transcript_config,
             api::api_save_transcript_config,
-            api::api_get_transcript_api_key,
+            api::api_has_transcript_api_key,
             api::api_delete_meeting,
             api::api_get_meeting,
             api::api_get_meeting_metadata,

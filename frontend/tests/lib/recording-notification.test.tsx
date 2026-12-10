@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 
 const originals = await Promise.all(
-  ['sonner', '@tauri-apps/plugin-store', '@tauri-apps/api/event'].map(
+  ['sonner', '@/lib/uiPreferences', '@tauri-apps/api/event'].map(
     async (path) => [path, { ...(await import(path)) }] as const,
   ),
 );
@@ -20,13 +20,12 @@ mock.module('sonner', () => ({ toast }));
 let releaseLoad: (() => void) | null = null;
 let holdLoad = false;
 let showPreference: boolean | undefined = true;
-mock.module('@tauri-apps/plugin-store', () => ({
-  Store: {
-    load: async () => {
-      if (holdLoad) await new Promise<void>((resolve) => (releaseLoad = resolve));
-      return { get: async () => showPreference, set: async () => {}, save: async () => {} };
-    },
+mock.module('@/lib/uiPreferences', () => ({
+  getUiPreference: async () => {
+    if (holdLoad) await new Promise<void>((resolve) => (releaseLoad = resolve));
+    return showPreference ?? null;
   },
+  setUiPreference: async () => {},
 }));
 
 const handlers = new Map<string, () => void>();

@@ -60,6 +60,15 @@ The application uses Tauri commands and events, not a separate server process.
 - Rust emits events through Tauri, and frontend listeners update React state. Check the current command arguments and event payloads before changing either side of the interface.
 - [SidebarProvider.tsx](../frontend/src/components/Sidebar/SidebarProvider.tsx) manages meeting navigation and summary polling, and uses the recording-state context. Preserve the existing state ownership rather than introducing a second source of truth.
 
+### What the web view may do
+
+The web view renders; Rust owns files, settings, secrets and network calls. Keep new code inside these lines:
+
+- **Permissions.** The main window's capability in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json) grants events, its own window, the app version and path lookups. There is no file system, store, shell or dialog access from the web view. The UI's own on/off switches go through `ui_preference_get` / `ui_preference_set`, which accept only the keys listed in [ui_preferences.rs](../frontend/src-tauri/src/ui_preferences.rs).
+- **CSP.** The shipped policy allows scripts and connections only from the app itself and Tauri's IPC, with `object-src`, `base-uri`, `form-action` and `frame-ancestors` set to `'none'`. [security-config.test.ts](../frontend/tests/lib/security-config.test.ts) fails if a remote origin, `unsafe-eval` or a file, store or shell permission is added.
+- **API keys.** [secrets.rs](../frontend/src-tauri/src/secrets.rs) keeps summary and transcription keys in the system keychain (service "Swaraloka API keys"). Keys an earlier version left in the `settings` and `transcript_settings` columns or the custom server's JSON are moved there when the database opens, and cleared from the database once the keychain has them. Commands return only whether a key is saved (`hasApiKey`, `api_has_api_key`). A key typed into Settings reaches Rust once, when saving or listing models; model lists and the connection test fall back to the saved key in Rust. The custom server's key is only used for the origin (scheme, host and port) it was saved with: changing the address to another origin drops it.
+- **Meeting folders.** [meeting_paths.rs](../frontend/src-tauri/src/meeting_paths.rs) resolves a meeting's folder from its id and accepts it only if it is an existing folder inside the recordings folder (or the `swaraloka-recordings` / `meetily-recordings` folders beside it, for imported meetings), after resolving links and `..`. Opening, re-transcribing, the second pass, finding speakers, deleting, crash recovery and saving a transcript all go through it; re-transcription and the second pass take only the meeting id. The recordings folder itself is fixed: a `save_folder` sent from the web view is ignored.
+
 ## Audio Pipeline
 
 [pipeline.rs](../frontend/src-tauri/src/audio/pipeline.rs) receives asynchronous microphone and system-audio chunks, converts input to mono, resamples when necessary, and buffers samples for mixing.

@@ -3,6 +3,7 @@ import type { TranscriptModelProps } from '@/components/TranscriptSettings';
 import type { SelectedDevices } from '@/components/DeviceSelection';
 import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
+import { withoutKeys } from '@/lib/apiKeys';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
@@ -76,14 +77,9 @@ interface ConfigContextType {
   isAutoSummary: boolean;
   toggleIsAutoSummary: (checked: boolean) => void;
 
-  // Provider-specific API keys
-  providerApiKeys: {
-    claude: string | null;
-    groq: string | null;
-    openai: string | null;
-    openrouter: string | null;
-  };
-  updateProviderApiKey: (provider: string, apiKey: string | null) => void;
+  // Which providers have a key saved in the system keychain (the keys never reach the UI)
+  savedApiKeys: SavedApiKeys;
+  markApiKeySaved: (provider: string, saved: boolean) => void;
 
   // Preference settings (lazy loaded)
   notificationSettings: NotificationSettings | null;
@@ -91,6 +87,13 @@ interface ConfigContextType {
   isLoadingPreferences: boolean;
   loadPreferences: () => Promise<void>;
   updateNotificationSettings: (settings: NotificationSettings) => Promise<void>;
+}
+
+export interface SavedApiKeys {
+  claude: boolean;
+  groq: boolean;
+  openai: boolean;
+  openrouter: boolean;
 }
 
 const ConfigContext = createContext<ConfigContextType | undefined>(undefined);
@@ -112,18 +115,12 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     apiKey: null
   });
 
-  // Provider-specific API keys (loaded once at startup)
-  // Note: Gemini omitted for now - add when UI support is added
-  const [providerApiKeys, setProviderApiKeys] = useState<{
-    claude: string | null;
-    groq: string | null;
-    openai: string | null;
-    openrouter: string | null;
-  }>({
-    claude: null,
-    groq: null,
-    openai: null,
-    openrouter: null,
+  // Which providers have a saved key (loaded once at startup)
+  const [savedApiKeys, setSavedApiKeys] = useState<SavedApiKeys>({
+    claude: false,
+    groq: false,
+    openai: false,
+    openrouter: false,
   });
 
   // Ollama models list and error state
@@ -201,7 +198,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
           setTranscriptModelConfig({
             provider: config.provider || 'parakeet',
             model: config.model || 'parakeet-tdt-0.6b-v3-int8',
-            apiKey: config.apiKey || null
+            apiKey: null,
+            hasApiKey: Boolean(config.hasApiKey),
           });
         }
       } catch (error) {
@@ -248,7 +246,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
                   whisperModel: data.whisperModel || prev.whisperModel,
                   customOpenAIEndpoint: customConfig.endpoint,
                   customOpenAIModel: customConfig.model,
-                  customOpenAIApiKey: customConfig.apiKey,
+                  customOpenAIApiKey: null,
+                  customOpenAIHasApiKey: Boolean(customConfig.hasApiKey),
                   maxTokens: customConfig.maxTokens,
                   temperature: customConfig.temperature,
                   topP: customConfig.topP,
@@ -293,31 +292,22 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     fetchModelConfig();
   }, []);
 
-  // Load all provider API keys on mount
+  // Learn which providers have a saved key on mount
   useEffect(() => {
-    const loadAllApiKeys = async () => {
-      try {
-        const providers = ['claude', 'groq', 'openai', 'openrouter'];
-        const keys = await Promise.all(
-          providers.map(p =>
-            invoke<string>('api_get_api_key', { provider: p })
-              .catch(() => null) // Gracefully handle missing keys
-          )
-        );
-
-        setProviderApiKeys({
-          claude: keys[0],
-          groq: keys[1],
-          openai: keys[2],
-          openrouter: keys[3],
-        });
-        console.log('[ConfigContext] Loaded provider API keys');
-      } catch (error) {
-        console.error('[ConfigContext] Failed to load provider API keys:', error);
-      }
+    const loadSavedApiKeys = async () => {
+      const providers = ['claude', 'groq', 'openai', 'openrouter'] as const;
+      const saved = await Promise.all(
+        providers.map(p => invoke<boolean>('api_has_api_key', { provider: p }).catch(() => false))
+      );
+      setSavedApiKeys({
+        claude: saved[0],
+        groq: saved[1],
+        openai: saved[2],
+        openrouter: saved[3],
+      });
     };
 
-    loadAllApiKeys();
+    loadSavedApiKeys();
   }, []);
 
   // Listen for model config updates from other components
@@ -325,11 +315,11 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     const setupListener = async () => {
       const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
         console.log('[ConfigContext] Received model-config-updated event:', { provider: event.payload?.provider, model: event.payload?.model });
-        setModelConfig(event.payload);
+        setModelConfig(withoutKeys(event.payload));
 
-        // Update provider-specific key when config changes
-        if (event.payload.apiKey && event.payload.provider !== 'custom-openai') {
-          updateProviderApiKey(event.payload.provider, event.payload.apiKey);
+        // A key was saved with this config
+        if ((event.payload.apiKey || event.payload.hasApiKey) && event.payload.provider !== 'custom-openai') {
+          markApiKeySaved(event.payload.provider, true);
         }
       });
       return unlisten;
@@ -400,9 +390,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Update individual provider API key
-  const updateProviderApiKey = useCallback((provider: string, apiKey: string | null) => {
-    setProviderApiKeys(prev => ({ ...prev, [provider]: apiKey }));
+  const markApiKeySaved = useCallback((provider: string, saved: boolean) => {
+    setSavedApiKeys(prev => ({ ...prev, [provider]: saved }));
   }, []);
 
   // Lazy load preference settings (only loads if not already cached)
@@ -483,8 +472,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelConfigLoading,
     isAutoSummary,
     toggleIsAutoSummary,
-    providerApiKeys,
-    updateProviderApiKey,
+    savedApiKeys,
+    markApiKeySaved,
     transcriptModelConfig,
     setTranscriptModelConfig,
     selectedDevices,
@@ -508,8 +497,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelConfigLoading,
     isAutoSummary,
     toggleIsAutoSummary,
-    providerApiKeys,
-    updateProviderApiKey,
+    savedApiKeys,
+    markApiKeySaved,
     transcriptModelConfig,
     selectedDevices,
     selectedLanguage,

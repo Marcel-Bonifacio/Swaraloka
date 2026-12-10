@@ -69,10 +69,12 @@ fn is_chat_model(model_id: &str) -> bool {
 /// # Returns
 /// Vector of available models, or fallback models on error
 #[command]
-pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, String> {
+pub async fn get_groq_models(app: tauri::AppHandle, api_key: Option<String>) -> Result<Vec<GroqModel>, String> {
     // Return fallback if no API key provided
+    // A key typed into the settings, or else the saved one, which stays in Rust.
+    let api_key = crate::secrets::typed_or_saved(&app, "groq", api_key).await;
     let api_key = match api_key {
-        Some(key) if !key.trim().is_empty() => key.trim().to_string(),
+        Some(key) => key,
         _ => {
             log::info!("No Groq API key provided, returning fallback models");
             return Ok(get_fallback_models());

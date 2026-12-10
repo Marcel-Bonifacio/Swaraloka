@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { getUiPreference, setUiPreference } from '@/lib/uiPreferences';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -10,7 +11,6 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { SettingsRow, SettingsSection } from '@/components/molecules/settings-section';
 import {
   FIND_AFTER_RECORDING_KEY,
-  FIND_AFTER_RECORDING_STORE,
   megabytes,
   type Person,
   type SpeakerModelStatus,
@@ -41,9 +41,7 @@ export function SpeakerSettings() {
 
   useEffect(() => {
     void refresh();
-    import('@tauri-apps/plugin-store')
-      .then(({ Store }) => Store.load(FIND_AFTER_RECORDING_STORE))
-      .then((store) => store.get<boolean>(FIND_AFTER_RECORDING_KEY))
+    getUiPreference(FIND_AFTER_RECORDING_KEY)
       .then((value) => setFindAfter(value ?? true))
       .catch(() => setFindAfter(true));
   }, [refresh]);
@@ -108,10 +106,7 @@ export function SpeakerSettings() {
   const changeFindAfter = async (enabled: boolean) => {
     setFindAfter(enabled);
     try {
-      const { Store } = await import('@tauri-apps/plugin-store');
-      const store = await Store.load(FIND_AFTER_RECORDING_STORE);
-      await store.set(FIND_AFTER_RECORDING_KEY, enabled);
-      await store.save();
+      await setUiPreference(FIND_AFTER_RECORDING_KEY, enabled);
     } catch (error) {
       console.error('Failed to save speaker preference:', error);
     }

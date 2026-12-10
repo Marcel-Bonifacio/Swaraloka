@@ -111,8 +111,9 @@ pub async fn note<R: Runtime>(
 
 // --- deleting meetings -------------------------------------------------------------------
 
-/// A meeting folder is only touched if it is an absolute path below some parent folder, so a
-/// damaged `folder_path` such as "" or "/" can't point at a drive or home folder.
+/// A meeting folder is only touched if it is an existing folder inside the recordings folder,
+/// so a damaged or planted `folder_path` such as "" or "/" can't point at a drive, the home
+/// folder or anything else on the disk. A folder that is gone has nothing left to remove.
 fn meeting_folder(folder_path: Option<String>) -> Option<PathBuf> {
     let folder = PathBuf::from(folder_path?.trim());
     let home = dirs::home_dir();
@@ -120,6 +121,7 @@ fn meeting_folder(folder_path: Option<String>) -> Option<PathBuf> {
         && folder.parent().and_then(Path::parent).is_some()
         && home.as_deref() != Some(folder.as_path());
     ok.then_some(folder)
+        .and_then(|folder| crate::meeting_paths::checked(&folder).ok())
 }
 
 struct MeetingRow {
@@ -189,8 +191,21 @@ pub async fn delete_meeting(
     let folder = if shared > 0 {
         None
     } else {
-        meeting_folder(folder_path)
+        meeting_folder(folder_path.clone())
     };
+    // A folder that exists but isn't inside the recordings folder is left alone; say so
+    // rather than reporting nothing to remove.
+    let left_outside = shared == 0
+        && folder.is_none()
+        && folder_path
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|f| !f.is_empty() && Path::new(f).is_dir());
+    if left_outside {
+        log::warn!(
+            "Meeting {meeting_id} deleted; its folder is outside the recordings folder, so its files were left in place"
+        );
+    }
 
     if !MeetingsRepository::delete_meeting(pool, meeting_id)
         .await
@@ -221,6 +236,7 @@ pub async fn delete_meeting(
             "filesRemoved": removed.files,
             "filesLeft": removed.failed,
             "folderShared": shared > 0,
+            "folderOutsideRecordings": left_outside,
         }),
     )
     .await;
@@ -541,8 +557,9 @@ mod tests {
         assert_eq!(meeting_folder(Some("/Users".into())), None);
         if let Some(home) = dirs::home_dir() {
             assert_eq!(meeting_folder(Some(home.to_string_lossy().into())), None);
-            let m = home.join("Music/Swaraloka Recordings/Standup_2026-12-10");
-            assert_eq!(meeting_folder(Some(m.to_string_lossy().into())), Some(m));
+            // Not on disk, so nothing to remove.
+            let m = home.join("Music/Swaraloka Recordings/Standup_1999-12-10");
+            assert_eq!(meeting_folder(Some(m.to_string_lossy().into())), None);
         }
     }
 

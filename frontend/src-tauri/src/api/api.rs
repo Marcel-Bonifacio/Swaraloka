@@ -5,7 +5,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::{
     database::{
-        models::{DateTimeUtc, MeetingModel},
+        models::DateTimeUtc,
         repositories::{
             folder::FolderRepository, meeting::MeetingsRepository, setting::SettingsRepository,
             transcript::TranscriptsRepository,
@@ -58,8 +58,12 @@ pub struct ModelConfig {
     pub model: String,
     #[serde(rename = "whisperModel")]
     pub whisper_model: String,
+    /// Always empty: keys stay in the system keychain and never reach the web view.
     #[serde(rename = "apiKey")]
     pub api_key: Option<String>,
+    /// Whether a key is saved for `provider`.
+    #[serde(rename = "hasApiKey", default)]
+    pub has_api_key: bool,
     #[serde(rename = "ollamaEndpoint")]
     pub ollama_endpoint: Option<String>,
 }
@@ -85,8 +89,12 @@ pub struct GetApiKeyRequest {
 pub struct TranscriptConfig {
     pub provider: String,
     pub model: String,
+    /// Always empty: keys stay in the system keychain and never reach the web view.
     #[serde(rename = "apiKey")]
     pub api_key: Option<String>,
+    /// Whether a key is saved for `provider`.
+    #[serde(rename = "hasApiKey", default)]
+    pub has_api_key: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -290,12 +298,13 @@ pub async fn api_get_model_config<R: Runtime>(
             );
             match SettingsRepository::get_api_key(pool, &config.provider).await {
                 Ok(api_key) => {
-                    log_info!("Successfully retrieved model config and API key.");
+                    log_info!("Successfully retrieved model config.");
                     Ok(Some(ModelConfig {
                         provider: config.provider,
                         model: config.model,
                         whisper_model: config.whisper_model,
-                        api_key,
+                        api_key: None,
+                        has_api_key: api_key.is_some(),
                         ollama_endpoint: config.ollama_endpoint,
                     }))
                 }
@@ -396,30 +405,17 @@ pub async fn api_save_model_config<R: Runtime>(
     )
 }
 
+/// Whether a key is saved for a summary provider. The key itself never leaves Rust.
 #[tauri::command]
-pub async fn api_get_api_key<R: Runtime>(
+pub async fn api_has_api_key<R: Runtime>(
     _app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     provider: String,
-    _auth_token: Option<String>,
-) -> Result<String, String> {
-    log_info!(
-        "api_get_api_key called (native) for provider '{}'",
-        &provider
-    );
-    match SettingsRepository::get_api_key(&state.db_manager.pool(), &provider).await {
-        Ok(key) => {
-            log_info!(
-                "Successfully retrieved API key for provider '{}'.",
-                &provider
-            );
-            Ok(key.unwrap_or_default())
-        }
-        Err(e) => {
-            log_error!("Failed to get API key for provider '{}': {}", &provider, e);
-            Err(e.to_string())
-        }
-    }
+) -> Result<bool, String> {
+    SettingsRepository::get_api_key(state.db_manager.pool(), &provider)
+        .await
+        .map(|key| key.is_some())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -440,11 +436,12 @@ pub async fn api_get_transcript_config<R: Runtime>(
             );
             match SettingsRepository::get_transcript_api_key(pool, &config.provider).await {
                 Ok(api_key) => {
-                    log_info!("Successfully retrieved transcript config and API key.");
+                    log_info!("Successfully retrieved transcript config.");
                     Ok(Some(TranscriptConfig {
                         provider: config.provider,
                         model: config.model,
-                        api_key,
+                        api_key: None,
+                        has_api_key: api_key.is_some(),
                     }))
                 }
                 Err(e) => {
@@ -463,6 +460,7 @@ pub async fn api_get_transcript_config<R: Runtime>(
                 provider: "parakeet".to_string(),
                 model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
                 api_key: None,
+                has_api_key: false,
             }))
         }
         Err(e) => {
@@ -526,34 +524,17 @@ pub async fn api_save_transcript_config<R: Runtime>(
     )
 }
 
+/// Whether a key is saved for a transcription provider. The key itself never leaves Rust.
 #[tauri::command]
-pub async fn api_get_transcript_api_key<R: Runtime>(
+pub async fn api_has_transcript_api_key<R: Runtime>(
     _app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     provider: String,
-    _auth_token: Option<String>,
-) -> Result<String, String> {
-    log_info!(
-        "api_get_transcript_api_key called (native) for provider '{}'",
-        &provider
-    );
-    match SettingsRepository::get_transcript_api_key(&state.db_manager.pool(), &provider).await {
-        Ok(key) => {
-            log_info!(
-                "Successfully retrieved transcript API key for provider '{}'.",
-                &provider
-            );
-            Ok(key.unwrap_or_default())
-        }
-        Err(e) => {
-            log_error!(
-                "Failed to get transcript API key for provider '{}': {}",
-                &provider,
-                e
-            );
-            Err(e.to_string())
-        }
-    }
+) -> Result<bool, String> {
+    SettingsRepository::get_transcript_api_key(state.db_manager.pool(), &provider)
+        .await
+        .map(|key| key.is_some())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -812,6 +793,19 @@ pub async fn api_save_transcript<R: Runtime>(
 
     let pool = state.db_manager.pool();
 
+    // The folder is kept only if it is inside the recordings folder: later the app opens,
+    // re-transcribes and deletes what this column names. A folder elsewhere is dropped and
+    // the transcript is still saved.
+    let folder_path = folder_path
+        .filter(|f| !f.trim().is_empty())
+        .and_then(|f| match crate::meeting_paths::checked(std::path::Path::new(f.trim())) {
+            Ok(_) => Some(f.trim().to_string()),
+            Err(e) => {
+                log_warn!("Transcript saved without its folder: {}", e);
+                None
+            }
+        });
+
     // Now, call the repository with the correctly typed data.
     match TranscriptsRepository::save_transcript(
         pool,
@@ -839,7 +833,8 @@ pub async fn api_save_transcript<R: Runtime>(
     }
 }
 
-/// Opens the meeting's recording folder in the system file explorer
+/// Opens the meeting's recording folder in the system file explorer. The folder comes from the
+/// meeting's record and must be inside the recordings folder, so nothing else can be launched.
 #[tauri::command]
 pub async fn open_meeting_folder<R: Runtime>(
     _app: AppHandle<R>,
@@ -847,67 +842,24 @@ pub async fn open_meeting_folder<R: Runtime>(
     meeting_id: String,
 ) -> Result<(), String> {
     log_info!("open_meeting_folder called for meeting_id: {}", meeting_id);
-
-    let pool = state.db_manager.pool();
-
-    // Get meeting with folder_path
-    let meeting: Option<MeetingModel> = sqlx::query_as(
-        "SELECT id, title, created_at, updated_at, folder_path FROM meetings WHERE id = ?",
-    )
-    .bind(&meeting_id)
-    .fetch_optional(pool)
+    let folder = crate::meeting_paths::for_meeting(state.db_manager.pool(), &meeting_id)
+        .await
+        .map_err(|e| {
+            log_warn!("Meeting folder not opened; meeting_id={}: {}", meeting_id, e);
+            e
+        })?;
+    // Desktop launchers can wait; never run them on an async worker.
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        let result = open::that_detached(&folder);
+        #[cfg(not(windows))]
+        let result = open::that(&folder);
+        result.map_err(|e| format!("Failed to open folder: {}", e))
+    })
     .await
-    .map_err(|e| format!("Database error: {}", e))?;
-
-    match meeting {
-        Some(m) => {
-            if let Some(folder_path) = m.folder_path {
-                log_info!("Opening meeting folder; meeting_id={}", meeting_id);
-
-                // Verify folder exists
-                let path = std::path::Path::new(&folder_path);
-                if !path.exists() {
-                    log_warn!("Meeting folder path does not exist; meeting_id={}", meeting_id);
-                    return Err(format!("Recording folder not found: {}", folder_path));
-                }
-
-                // Open folder based on OS
-                #[cfg(target_os = "macos")]
-                {
-                    std::process::Command::new("open")
-                        .arg(&folder_path)
-                        .spawn()
-                        .map_err(|e| format!("Failed to open folder: {}", e))?;
-                }
-
-                #[cfg(target_os = "windows")]
-                {
-                    std::process::Command::new("explorer")
-                        .arg(&folder_path)
-                        .spawn()
-                        .map_err(|e| format!("Failed to open folder: {}", e))?;
-                }
-
-                #[cfg(target_os = "linux")]
-                {
-                    std::process::Command::new("xdg-open")
-                        .arg(&folder_path)
-                        .spawn()
-                        .map_err(|e| format!("Failed to open folder: {}", e))?;
-                }
-
-                log_info!("Meeting folder opened; meeting_id={}", meeting_id);
-                Ok(())
-            } else {
-                log_warn!("Meeting {} has no folder_path set", meeting_id);
-                Err("Recording folder path not available for this meeting".to_string())
-            }
-        }
-        None => {
-            log_warn!("Meeting not found: {}", meeting_id);
-            Err("Meeting not found".to_string())
-        }
-    }
+    .map_err(|e| format!("Failed to open folder: {}", e))??;
+    log_info!("Meeting folder opened; meeting_id={}", meeting_id);
+    Ok(())
 }
 
 fn parse_external_url(raw: &str) -> Result<url::Url, String> {
@@ -948,6 +900,7 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
     max_tokens: Option<i32>,
     temperature: Option<f32>,
     top_p: Option<f32>,
+    remove_api_key: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
         "Custom OpenAI config save requested; endpoint_origin={}, model={}",
@@ -985,18 +938,27 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
         }
     }
 
+    let pool = state.db_manager.pool();
+
+    // With no new key, the saved one stays, but only while the server's origin is unchanged:
+    // a key is never sent to a server it wasn't saved for.
+    use crate::database::repositories::setting::CustomKey;
+    let key = match api_key.filter(|k| !k.trim().is_empty()) {
+        Some(key) => CustomKey::New(key.trim().to_string()),
+        None if remove_api_key.unwrap_or(false) => CustomKey::Remove,
+        None => CustomKey::Keep,
+    };
+
     let config = CustomOpenAIConfig {
         endpoint: endpoint.trim().to_string(),
-        api_key: api_key.filter(|k| !k.trim().is_empty()),
+        api_key: None,
         model: model.trim().to_string(),
         max_tokens,
         temperature,
         top_p,
     };
 
-    let pool = state.db_manager.pool();
-
-    match SettingsRepository::save_custom_openai_config(pool, &config).await {
+    match SettingsRepository::save_custom_openai_config(pool, &config, key).await {
         Ok(()) => {
             log_info!(
                 "Custom OpenAI config saved; endpoint_origin={}",
@@ -1019,7 +981,7 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
 pub async fn api_get_custom_openai_config<R: Runtime>(
     _app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
-) -> Result<Option<CustomOpenAIConfig>, String> {
+) -> Result<Option<serde_json::Value>, String> {
     log_info!("api_get_custom_openai_config called");
 
     let pool = state.db_manager.pool();
@@ -1035,7 +997,14 @@ pub async fn api_get_custom_openai_config<R: Runtime>(
             } else {
                 log_info!("No custom OpenAI config found");
             }
-            Ok(config)
+            // The key stays in Rust; the web view only learns whether one is saved.
+            Ok(config.map(|config| {
+                let has_api_key = config.api_key.is_some();
+                let mut view = serde_json::to_value(CustomOpenAIConfig { api_key: None, ..config })
+                    .unwrap_or_default();
+                view["hasApiKey"] = serde_json::Value::Bool(has_api_key);
+                view
+            }))
         }
         Err(e) => {
             log_error!("❌ Failed to get custom OpenAI config: {}", e);
@@ -1049,6 +1018,7 @@ pub async fn api_get_custom_openai_config<R: Runtime>(
 #[tauri::command]
 pub async fn api_test_custom_openai_connection<R: Runtime>(
     _app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
     endpoint: String,
     api_key: Option<String>,
     model: String,
@@ -1079,8 +1049,19 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
         .header("Content-Type", "application/json")
         .json(&test_request);
 
-    if let Some(key) = api_key.filter(|key| !key.trim().is_empty()) {
-        request = request.header("Authorization", format!("Bearer {}", key));
+    // A key typed in for this test, or else the saved key, but only for the server it was
+    // saved for.
+    let api_key = match api_key.filter(|key| !key.trim().is_empty()) {
+        Some(key) => Some(key),
+        None => SettingsRepository::get_custom_openai_config(state.db_manager.pool())
+            .await
+            .ok()
+            .flatten()
+            .filter(|saved| crate::secrets::origin(&saved.endpoint) == crate::secrets::origin(&endpoint))
+            .and_then(|saved| saved.api_key),
+    };
+    if let Some(key) = api_key {
+        request = request.header("Authorization", format!("Bearer {}", key.trim()));
     }
 
     match request.send().await {

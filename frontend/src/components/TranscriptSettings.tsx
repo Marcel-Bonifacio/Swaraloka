@@ -9,7 +9,10 @@ import { ParakeetModelManager } from './ParakeetModelManager';
 export interface TranscriptModelProps {
   provider: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
   model: string;
+  /** Always empty when loaded: keys stay in the system keychain. */
   apiKey?: string | null;
+  /** Whether a key is saved for `provider`. */
+  hasApiKey?: boolean;
 }
 
 export interface TranscriptSettingsProps {
@@ -43,8 +46,9 @@ const CLOUD_MODEL_OPTIONS: Partial<Record<Provider, string[]>> = {
 const isLocal = (provider: Provider) => provider === 'localWhisper' || provider === 'parakeet';
 
 export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelConfig, onModelSelect }: TranscriptSettingsProps) {
-  const [apiKey, setApiKey] = useState<string | null>(transcriptModelConfig.apiKey || null);
-  const [isApiKeyLocked, setIsApiKeyLocked] = useState<boolean>(true);
+  const [apiKey, setApiKey] = useState<string | null>(null);
+  const [isApiKeyLocked, setIsApiKeyLocked] = useState<boolean>(false);
+  const [keySaved, setKeySaved] = useState<boolean>(Boolean(transcriptModelConfig.hasApiKey));
   const [uiProvider, setUiProvider] = useState<Provider>(transcriptModelConfig.provider);
   const providerId = useId();
   const modelId = useId();
@@ -58,16 +62,20 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
   useEffect(() => {
     if (isLocal(transcriptModelConfig.provider)) {
       setApiKey(null);
+      setKeySaved(false);
+    } else {
+      setKeySaved(Boolean(transcriptModelConfig.hasApiKey));
     }
-  }, [transcriptModelConfig.provider]);
+  }, [transcriptModelConfig.provider, transcriptModelConfig.hasApiKey]);
 
+  // Saved keys stay in the system keychain; the UI only learns whether one exists.
   const fetchApiKey = async (provider: string) => {
+    setApiKey(null);
     try {
-      const data = (await invoke('api_get_transcript_api_key', { provider })) as string;
-      setApiKey(data || '');
+      setKeySaved(await invoke<boolean>('api_has_transcript_api_key', { provider }));
     } catch (err) {
-      console.error('Error fetching API key:', err);
-      setApiKey(null);
+      console.error('Error checking for a saved API key:', err);
+      setKeySaved(false);
     }
   };
 
@@ -157,6 +165,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                 onChange={setApiKey}
                 locked={isApiKeyLocked}
                 onLockedChange={setIsApiKeyLocked}
+                saved={keySaved}
                 placeholder="Paste API key"
                 className="w-64"
               />

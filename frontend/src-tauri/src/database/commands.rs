@@ -154,6 +154,11 @@ pub async fn import_and_initialize_database(
         "Starting import of legacy database from: {}",
         legacy_db_path
     );
+    // Importing replaces the database, so it is only allowed during first-run setup, before
+    // any database is open.
+    if app.try_state::<AppState>().is_some() {
+        return Err("A meetings database is already open.".to_string());
+    }
 
     // Import and get initialized manager
     let db_manager = DatabaseManager::import_legacy_database(&app, &legacy_db_path)
@@ -162,6 +167,9 @@ pub async fn import_and_initialize_database(
             error!("Failed to import legacy database: {}", e);
             format!("Failed to import database: {}", e)
         })?;
+
+    // Keys in the imported database go to the keychain before anything can read them.
+    crate::secrets::move_keys_out_of_database(db_manager.pool()).await;
 
     // Update app state with the new manager
     app.manage(AppState { db_manager });

@@ -243,7 +243,8 @@ pub async fn recover_audio_from_checkpoints(
 ) -> Result<AudioRecoveryStatus, String> {
     info!("Starting audio recovery");
 
-    let folder_path = PathBuf::from(&meeting_folder);
+    // Only a meeting folder inside the recordings folder is read and written.
+    let folder_path = crate::meeting_paths::checked(&PathBuf::from(&meeting_folder))?;
     let checkpoints_dir = folder_path.join(".checkpoints");
 
     // Check if checkpoints directory exists
@@ -375,7 +376,8 @@ pub async fn recover_audio_from_checkpoints(
 pub async fn cleanup_checkpoints(meeting_folder: String) -> Result<(), String> {
     info!("Cleaning up checkpoints");
 
-    let folder_path = PathBuf::from(&meeting_folder);
+    // Only checkpoints inside the recordings folder are removed.
+    let folder_path = crate::meeting_paths::checked(&PathBuf::from(&meeting_folder))?;
     let checkpoints_dir = folder_path.join(".checkpoints");
 
     if checkpoints_dir.exists() {
@@ -393,7 +395,9 @@ pub async fn cleanup_checkpoints(meeting_folder: String) -> Result<(), String> {
 /// Returns true if .checkpoints/ directory exists and contains .mp4 files
 #[tauri::command]
 pub async fn has_audio_checkpoints(meeting_folder: String) -> Result<bool, String> {
-    let folder_path = PathBuf::from(&meeting_folder);
+    let Ok(folder_path) = crate::meeting_paths::checked(&PathBuf::from(&meeting_folder)) else {
+        return Ok(false);
+    };
     let checkpoints_dir = folder_path.join(".checkpoints");
 
     // Check if checkpoints directory exists

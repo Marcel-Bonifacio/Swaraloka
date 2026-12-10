@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useId } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { withoutKeys } from '@/lib/apiKeys';
 import { emit, listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
@@ -29,17 +30,6 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
     try {
       const data = await invoke('api_get_model_config') as any;
       if (data && data.provider !== null) {
-        // Fetch API key if not included and provider requires it
-        if (data.provider !== 'ollama' && data.provider !== 'builtin-ai' && !data.apiKey) {
-          try {
-            const apiKeyData = await invoke('api_get_api_key', {
-              provider: data.provider
-            }) as string;
-            data.apiKey = apiKeyData;
-          } catch (err) {
-            console.error('Failed to fetch API key:', err);
-          }
-        }
         // Fetch Custom OpenAI config if that's the active provider
         if (data.provider === 'custom-openai') {
           try {
@@ -48,7 +38,8 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
               data.customOpenAIDisplayName = customConfig.displayName || null;
               data.customOpenAIEndpoint = customConfig.endpoint || null;
               data.customOpenAIModel = customConfig.model || null;
-              data.customOpenAIApiKey = customConfig.apiKey || null;
+              data.customOpenAIApiKey = null;
+              data.customOpenAIHasApiKey = Boolean(customConfig.hasApiKey);
               data.maxTokens = customConfig.maxTokens || null;
               data.temperature = customConfig.temperature || null;
               data.topP = customConfig.topP || null;
@@ -84,7 +75,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
     const setupListener = async () => {
       const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
         console.log('SummaryModelSettings received model-config-updated event:', { provider: event.payload?.provider, model: event.payload?.model });
-        setModelConfig(event.payload);
+        setModelConfig(withoutKeys(event.payload));
       });
 
       return unlisten;
@@ -109,10 +100,10 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
         ollamaEndpoint: config.ollamaEndpoint,
       });
 
-      setModelConfig(config);
+      setModelConfig(withoutKeys(config));
 
       // Emit event to sync other components
-      await emit('model-config-updated', config);
+      await emit('model-config-updated', withoutKeys(config));
 
       toast.success('Summary model saved.');
     } catch (error) {
