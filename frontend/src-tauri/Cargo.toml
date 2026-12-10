@@ -144,6 +144,8 @@ whatlang = "0.16.4"
 ffmpeg-sidecar = { git = "https://github.com/nathanbabcock/ffmpeg-sidecar", branch = "main" }
 
 sqlx = { version = "0.8", features = [ "runtime-tokio", "sqlite", "chrono"] }
+# Chains the activity log's entries.
+sha2 = "0.10"
 # Keeps the meetings database key in the macOS Keychain or Windows Credential Manager.
 keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
 
