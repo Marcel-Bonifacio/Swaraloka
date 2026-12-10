@@ -2,8 +2,8 @@
 //!
 //! Recording, import and re-transcription each unload the speech model when
 //! they finish. A model can still stay loaded with nothing using it: a
-//! recording that failed to start after loading it, a model check, or a stop
-//! that unloaded the other engine after the provider changed. Every 30 seconds
+//! recording that failed to start after loading it, or a stop that unloaded
+//! the other engine after the provider changed. Every 30 seconds
 //! this checks for such a model and unloads it once it has been idle for the
 //! memory tier's `speech_model_idle_secs`. The memory watchdog also calls
 //! [`release_idle_speech_model`] when the computer runs low on memory.
