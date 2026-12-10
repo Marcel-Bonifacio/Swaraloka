@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentType } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Captions, FileText, HardDrive, Info, Link2, Mic, Settings as SettingsIcon, Webhook } from 'lucide-react';
+import { Captions, FileText, HardDrive, Info, Link2, Lock, Mic, Settings as SettingsIcon, Webhook } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Link, useSearchParams } from '@/lib/navigation';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
@@ -10,6 +10,7 @@ import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { MemorySettings } from '@/components/MemorySettings';
 import { TemplateSettings } from '@/components/TemplateSettings';
+import { PrivacySettings } from '@/components/PrivacySettings';
 import { LanguageSelection } from '@/components/LanguageSelection';
 import { SpeakerSettings } from '@/components/SpeakerSettings';
 import { About } from '@/components/About';
@@ -26,6 +27,7 @@ export type SettingsTabId =
   | 'summary'
   | 'accounts'
   | 'storage'
+  | 'privacy'
   | 'integrations'
   | 'about';
 
@@ -36,6 +38,7 @@ const TABS: { id: SettingsTabId; label: string; icon: ComponentType<{ className?
   { id: 'summary', label: 'Summary', icon: FileText },
   { id: 'accounts', label: 'Accounts', icon: Link2 },
   { id: 'storage', label: 'Storage', icon: HardDrive },
+  { id: 'privacy', label: 'Privacy', icon: Lock },
   { id: 'integrations', label: 'Integrations', icon: Webhook },
   { id: 'about', label: 'About', icon: Info },
 ];
@@ -190,6 +193,7 @@ export default function SettingsPage() {
           )}
           {activeTab === 'accounts' && <AccountsSettings />}
           {activeTab === 'storage' && <StorageLocationsSettings />}
+          {activeTab === 'privacy' && <PrivacySettings />}
           {activeTab === 'integrations' && <WebhookSettings />}
           {activeTab === 'about' && <About />}
         </section>

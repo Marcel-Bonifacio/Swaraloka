@@ -528,6 +528,16 @@ pub async fn api_process_transcript<R: Runtime>(
         return Err(message);
     }
 
+    // Records which provider received the transcript, never the text itself.
+    crate::privacy::activity::note(
+        &pool,
+        crate::privacy::activity::Actor::You,
+        "summary.requested",
+        Some(&m_id),
+        serde_json::json!({ "provider": model, "model": model_name }),
+    )
+    .await;
+
     let cancellation_token =
         SummaryService::register_cancellation_token(&m_id, started_at);
     let meeting_id_clone = m_id.clone();

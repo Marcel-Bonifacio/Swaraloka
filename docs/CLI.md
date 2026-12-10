@@ -34,6 +34,7 @@ The program is `target/release/swaraloka` (`swaraloka.exe` on Windows). It does 
 - `search` matches the exact text. Case is ignored for the letters A to Z only, so `école` does not find `ÉCOLE`. It does not use the app's search index.
 - A summary written by an older version, in a format only the app reads, is reported as such instead of printed.
 - If the database uses SQLite's write-ahead log, opening it can create `-wal` and `-shm` helper files next to it. Your meetings are not changed.
+- An encrypted database (Settings > Privacy) can't be read here. The program says so and stops; turn encryption off to use it.
 - `actions` shows what the app has stored. The app reads action items from a summary when you open its Action items page, so a new summary shows up here after that.
 
 ## MCP server

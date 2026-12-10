@@ -653,6 +653,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # OpenSSL (for meeting encryption) is built from source on Windows and needs a full Perl.
+          OPENSSL_SRC_PERL: ${{ contains(inputs.platform, 'windows') && 'C:/Strawberry/perl/bin/perl.exe' || '' }}
           APPLE_ID: ${{ inputs.sign-binaries && secrets.APPLE_ID || '' }}
           APPLE_ID_PASSWORD: ${{ inputs.sign-binaries && secrets.APPLE_ID_PASSWORD || '' }}
           APPLE_PASSWORD: ${{ inputs.sign-binaries && secrets.APPLE_PASSWORD || '' }}

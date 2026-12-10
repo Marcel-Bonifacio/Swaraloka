@@ -7,6 +7,9 @@ Swaraloka is a desktop application that runs on your own computer. This policy d
 - Recordings, transcripts, summaries, notes and settings are stored on your computer, in the app's data folder and in the recordings folder you choose.
 - Transcription runs on your device with a local Whisper or Parakeet model.
 - The data stays under your control: you can open the folders from the app's settings and delete them at any time.
+- Deleting a meeting removes its transcript, summary, notes and recording. Under Settings › Privacy you can have meetings, or only their recordings, deleted after a time you choose.
+- You can encrypt the meetings database (transcripts, summaries, notes and API keys). The key is random and kept in the macOS Keychain or Windows Credential Manager. Each meeting folder still holds the recording and a copy of the transcript as ordinary files; FileVault or BitLocker protects those. Deleted files can remain readable in free disk space until it is reused, which disk encryption also covers.
+- Settings › Privacy shows an activity log of deletions, summaries, model downloads and setting changes, with the name of any provider a transcript was sent to. It never holds what was said, and it stays on your computer unless you export it.
 
 ## No telemetry, no analytics, no account
 

@@ -441,6 +441,14 @@ pub async fn parakeet_download_model<R: Runtime>(
                 // Update tray menu to reflect model is now available
                 log::info!("Parakeet model download complete - updating tray menu");
                 crate::tray::update_tray_menu(&app_handle);
+                crate::privacy::note(
+                    &app_handle,
+                    crate::privacy::activity::Actor::You,
+                    "model.downloaded",
+                    None,
+                    serde_json::json!({ "kind": "parakeet", "model": model_name }),
+                )
+                .await;
 
                 Ok(())
             }
