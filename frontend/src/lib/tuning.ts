@@ -90,7 +90,8 @@ async function tryStartSecondPass(meetingId: string, folderPath: string | null):
       invoke<{ provider?: string; model?: string } | null>('api_get_transcript_config'),
     ]);
     if (!shouldRunSecondPass(settings.secondPass, live)) return false;
-    const started = await invoke<boolean>('tuning_start_second_pass', { meetingId, folderPath });
+    // Rust finds the meeting's folder itself; the path here only says a recording was saved.
+    const started = await invoke<boolean>('tuning_start_second_pass', { meetingId });
     if (started) markSummaryOwed(meetingId);
     return started;
   } catch (error) {

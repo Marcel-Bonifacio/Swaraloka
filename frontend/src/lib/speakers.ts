@@ -58,8 +58,7 @@ export function megabytes(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-/** Store and key for "find speakers after each recording" (on by default). */
-export const FIND_AFTER_RECORDING_STORE = 'preferences.json';
+/** Preference for "find speakers after each recording" (on by default). */
 export const FIND_AFTER_RECORDING_KEY = 'find_speakers_after_recording';
 
 /**
@@ -69,9 +68,8 @@ export const FIND_AFTER_RECORDING_KEY = 'find_speakers_after_recording';
 export async function findSpeakersAfterRecording(meetingId: string): Promise<void> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    const { Store } = await import('@tauri-apps/plugin-store');
-    const store = await Store.load(FIND_AFTER_RECORDING_STORE);
-    if ((await store.get<boolean>(FIND_AFTER_RECORDING_KEY)) === false) return;
+    const { getUiPreference } = await import('@/lib/uiPreferences');
+    if ((await getUiPreference(FIND_AFTER_RECORDING_KEY)) === false) return;
     const status = await invoke<SpeakerModelStatus>('speakers_model_status');
     if (!status.downloaded) return;
     await invoke<FindSpeakersResult>('api_find_speakers', { meetingId });

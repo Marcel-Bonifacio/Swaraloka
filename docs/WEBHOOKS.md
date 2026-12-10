@@ -65,4 +65,4 @@ def is_from_swaraloka(secret: str, signature_header: str, raw_body: bytes) -> bo
 - A retry is skipped if you deleted, switched off or changed the webhook in the meantime.
 - A failed delivery never affects the summary itself.
 
-The secret is stored in the app's database on this computer, like the API keys you enter for summary providers.
+The secret is stored in the app's database on this computer, so Settings can show it to you again when you set up the receiving end.

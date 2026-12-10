@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { withoutKeys } from '@/lib/apiKeys';
 import { emit } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import type { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
@@ -133,7 +134,7 @@ export default function PageContent({
       });
 
       // Emit event so ConfigContext and other listeners stay in sync
-      await emit('model-config-updated', config);
+      await emit('model-config-updated', withoutKeys(config));
 
       toast.success('Summary model saved.');
     } catch (error) {

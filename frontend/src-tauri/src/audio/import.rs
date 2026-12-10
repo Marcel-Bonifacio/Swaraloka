@@ -979,6 +979,12 @@ pub async fn start_import_audio_command<R: Runtime>(
     if crate::audio::retranscription::is_retranscription_in_progress() {
         return Err("Swaraloka is still finishing a transcript. Try again when it's done.".to_string());
     }
+    // Only a supported audio file is copied into the recordings folder, whatever path the
+    // web view sends.
+    validate_audio_file(Path::new(&source_path)).map_err(|e| e.to_string())?;
+    if !Path::new(&source_path).is_file() {
+        return Err("Choose an audio file to import.".to_string());
+    }
 
     // Spawn import in background
     tauri::async_runtime::spawn(async move {

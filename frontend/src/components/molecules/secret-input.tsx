@@ -13,6 +13,13 @@ export interface SecretInputProps {
   disabled?: boolean;
   /** What the secret is, used in button labels ("Show API key"). */
   name?: string;
+  /**
+   * A key is already saved. Saved keys stay in the system keychain and never come back to
+   * this field, so it stays empty and says so; typing replaces the saved key.
+   */
+  saved?: boolean;
+  /** Shown as "Remove" while a key is saved and nothing new is typed. */
+  onRemove?: () => void;
   'aria-describedby'?: string;
   'aria-invalid'?: boolean;
   required?: boolean;
@@ -25,8 +32,9 @@ const textButton =
 
 /**
  * Password-style field for API keys: masked by default, with a "Show" text button and an
- * optional lock ("Edit" / "Lock") that keeps a saved key from being edited by accident. The
- * value stays in memory only; saving goes through the caller's native command.
+ * optional lock ("Edit" / "Lock") that keeps a typed key from being edited by accident. The
+ * value stays in memory only; saving goes through the caller's native command, which puts it
+ * in the system keychain. Saved keys are never read back: `saved` shows that one exists.
  */
 export function SecretInput({
   id,
@@ -37,12 +45,15 @@ export function SecretInput({
   onLockedChange,
   disabled,
   name = 'API key',
+  saved = false,
+  onRemove,
   className,
   ...aria
 }: SecretInputProps) {
   const [visible, setVisible] = useState(false);
   const hasValue = value.trim().length > 0;
   const showLock = Boolean(onLockedChange) && hasValue;
+  const showRemove = saved && !hasValue && Boolean(onRemove);
 
   return (
     <div className={clsx('relative w-full', className)}>
@@ -53,23 +64,35 @@ export function SecretInput({
         onChange={(event) => onChange(event.target.value)}
         readOnly={locked}
         disabled={disabled}
-        placeholder={placeholder}
+        placeholder={saved && !hasValue ? 'Key saved' : placeholder}
         autoComplete="off"
         spellCheck={false}
-        className={clsx('font-mono', showLock ? 'pr-[6.5rem]' : 'pr-16', locked && 'text-muted')}
+        className={clsx('font-mono', showLock ? 'pr-[6.5rem]' : 'pr-16', locked && 'text-muted', saved && !hasValue && 'placeholder:font-sans')}
         {...aria}
       />
       <div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
-        <button
-          type="button"
-          className={textButton}
-          aria-label={visible ? `Hide ${name}` : `Show ${name}`}
-          aria-pressed={visible}
-          onClick={() => setVisible((v) => !v)}
-          disabled={disabled}
-        >
-          {visible ? 'Hide' : 'Show'}
-        </button>
+        {showRemove ? (
+          <button
+            type="button"
+            className={textButton}
+            aria-label={`Remove saved ${name}`}
+            onClick={onRemove}
+            disabled={disabled}
+          >
+            Remove
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={textButton}
+            aria-label={visible ? `Hide ${name}` : `Show ${name}`}
+            aria-pressed={visible}
+            onClick={() => setVisible((v) => !v)}
+            disabled={disabled || !hasValue}
+          >
+            {visible ? 'Hide' : 'Show'}
+          </button>
+        )}
         {showLock ? (
           <button
             type="button"

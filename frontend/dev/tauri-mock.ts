@@ -345,6 +345,8 @@ export function installTauriMock(): void {
     apiKey: null,
     ollamaEndpoint: null,
   };
+  const savedKeys = new Set<string>();
+  const uiPreferences = new Map<string, boolean>();
   let transcriptConfig: Args = { provider: 'parakeet', model: 'parakeet-tdt-0.6b-v3-int8', apiKey: null };
   let customOpenAI: Args | null = null;
   let audioBackend = 'coreaudio';
@@ -1026,21 +1028,34 @@ export function installTauriMock(): void {
     api_detect_transcript_summary_language: () => ({ language: 'en', reason: 'detected' }),
 
     // Model and provider configuration
-    api_get_model_config: () => modelConfig,
+    // Like the app, keys are kept apart and never returned: only whether one is saved.
+    api_get_model_config: () => ({ ...modelConfig, apiKey: null, hasApiKey: savedKeys.has(`summary.${modelConfig.provider}`) }),
     api_save_model_config: (args) => {
-      modelConfig = { ...args };
+      const { apiKey, ...rest } = args;
+      if (typeof apiKey === 'string' && apiKey.trim()) savedKeys.add(`summary.${rest.provider}`);
+      modelConfig = { ...rest };
       return { status: 'success', message: 'Saved' };
     },
-    api_get_api_key: () => '',
-    api_get_transcript_config: () => transcriptConfig,
+    api_has_api_key: ({ provider }) => savedKeys.has(`summary.${provider}`),
+    ui_preference_get: ({ key }) => uiPreferences.get(key) ?? null,
+    ui_preference_set: ({ key, value }) => {
+      uiPreferences.set(key, value);
+    },
+    api_get_transcript_config: () => ({ ...transcriptConfig, apiKey: null, hasApiKey: savedKeys.has(`transcript.${transcriptConfig.provider}`) }),
     api_save_transcript_config: (args) => {
-      transcriptConfig = { ...args };
+      const { apiKey, ...rest } = args;
+      if (typeof apiKey === 'string' && apiKey.trim()) savedKeys.add(`transcript.${rest.provider}`);
+      transcriptConfig = { ...rest };
       return { status: 'success', message: 'Saved' };
     },
-    api_get_transcript_api_key: () => '',
-    api_get_custom_openai_config: () => customOpenAI,
+    api_has_transcript_api_key: ({ provider }) => savedKeys.has(`transcript.${provider}`),
+    api_get_custom_openai_config: () =>
+      customOpenAI ? { ...customOpenAI, apiKey: null, hasApiKey: savedKeys.has('summary.custom-openai') } : null,
     api_save_custom_openai_config: (args) => {
-      customOpenAI = { ...args };
+      const { apiKey, removeApiKey, ...rest } = args;
+      if (typeof apiKey === 'string' && apiKey.trim()) savedKeys.add('summary.custom-openai');
+      else if (removeApiKey) savedKeys.delete('summary.custom-openai');
+      customOpenAI = { ...rest };
       return { status: 'success', message: 'Saved' };
     },
     api_test_custom_openai_connection: async () => {

@@ -13,15 +13,17 @@ export interface ModelConfig {
   model: string;
   whisperModel: string;
   /**
-   * @deprecated Use providerApiKeys from ConfigContext instead.
-   * This field may contain stale data when provider changes without saving.
+   * A newly typed key on its way to being saved. Saved keys stay in the system keychain and
+   * are never read back, so this is empty in loaded configs; `hasApiKey` says whether one exists.
    */
   apiKey?: string | null;
+  hasApiKey?: boolean;
   ollamaEndpoint?: string | null;
   // Custom OpenAI fields (only populated when provider is 'custom-openai')
   customOpenAIEndpoint?: string | null;
   customOpenAIModel?: string | null;
   customOpenAIApiKey?: string | null;
+  customOpenAIHasApiKey?: boolean;
   maxTokens?: number | null;
   temperature?: number | null;
   topP?: number | null;
@@ -29,7 +31,10 @@ export interface ModelConfig {
 
 export interface CustomOpenAIConfig {
   endpoint: string;
+  /** Only set when saving a new key; never filled in when loading. */
   apiKey: string | null;
+  /** Whether a key is saved for this server. */
+  hasApiKey?: boolean;
   model: string;
   maxTokens: number | null;
   temperature: number | null;

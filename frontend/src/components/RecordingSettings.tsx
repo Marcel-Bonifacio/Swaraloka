@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { getUiPreference, setUiPreference } from '@/lib/uiPreferences';
 import { toast } from 'sonner';
 import { Switch } from '@/components/ui/switch';
 import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
@@ -23,7 +24,6 @@ interface RecordingSettingsProps {
   onSave?: (preferences: RecordingPreferences) => void;
 }
 
-const NOTIFICATION_STORE = 'preferences.json';
 const NOTIFICATION_KEY = 'show_recording_notification';
 
 export function RecordingSettings({ onSave }: RecordingSettingsProps) {
@@ -69,13 +69,11 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     loadPreferences();
   }, []);
 
-  // Load the recording-start reminder preference (plugin store).
+  // Load the recording-start reminder preference.
   useEffect(() => {
     const loadNotificationPref = async () => {
       try {
-        const { Store } = await import('@tauri-apps/plugin-store');
-        const store = await Store.load(NOTIFICATION_STORE);
-        const show = (await store.get<boolean>(NOTIFICATION_KEY)) ?? true;
+        const show = (await getUiPreference(NOTIFICATION_KEY)) ?? true;
         setShowRecordingNotification(show);
       } catch (error) {
         console.error('Failed to load notification preference:', error);
@@ -134,10 +132,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const handleNotificationToggle = async (enabled: boolean) => {
     try {
       setShowRecordingNotification(enabled);
-      const { Store } = await import('@tauri-apps/plugin-store');
-      const store = await Store.load(NOTIFICATION_STORE);
-      await store.set(NOTIFICATION_KEY, enabled);
-      await store.save();
+      await setUiPreference(NOTIFICATION_KEY, enabled);
     } catch (error) {
       console.error('Failed to save notification preference:', error);
       toast.error("Couldn't save the setting.");

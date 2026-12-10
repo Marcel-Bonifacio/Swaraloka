@@ -72,7 +72,7 @@ test('starts the second pass after saving only when it applies', async () => {
 
   settings.secondPass = { provider: 'whisper', model: 'large-v3-turbo' };
   expect(await startSecondPass('m1', '/rec/m1')).toBe(true);
-  expect(calls.at(-1)).toEqual(['tuning_start_second_pass', { meetingId: 'm1', folderPath: '/rec/m1' }]);
+  expect(calls.at(-1)).toEqual(['tuning_start_second_pass', { meetingId: 'm1' }]);
 
   live = { provider: 'localWhisper', model: 'large-v3-turbo' };
   calls.length = 0;

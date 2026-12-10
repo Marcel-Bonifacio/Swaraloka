@@ -30,6 +30,9 @@ pub async fn initialize_database_on_startup(app: &AppHandle) -> Result<(), Strin
             .await
             .map_err(|e| format!("Failed to initialize database manager: {}", e))?;
 
+        // Keys earlier versions kept in the database move to the system keychain.
+        crate::secrets::move_keys_out_of_database(db_manager.pool()).await;
+
         app.manage(AppState { db_manager });
         info!("Database initialized successfully");
     }

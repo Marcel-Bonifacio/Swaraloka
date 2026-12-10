@@ -869,7 +869,6 @@ pub struct RetranscriptionStarted {
 pub async fn start_retranscription_command<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
-    meeting_folder_path: String,
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
@@ -879,6 +878,17 @@ pub async fn start_retranscription_command<R: Runtime>(
     if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
         return Err("Retranscription already in progress".to_string());
     }
+
+    // The folder comes from the meeting's saved record, checked to be in the recordings
+    // folder, never from the web view.
+    let meeting_folder_path = {
+        let state = app
+            .try_state::<crate::state::AppState>()
+            .ok_or_else(|| "The meetings database isn't open yet.".to_string())?;
+        crate::meeting_paths::for_meeting(state.db_manager.pool(), &meeting_id).await?
+    }
+    .to_string_lossy()
+    .into_owned();
 
     // Clone values for the spawned task
     let meeting_id_clone = meeting_id.clone();
