@@ -50,6 +50,7 @@ pub mod meeting_paths;
 pub mod memory_tier;
 pub mod model_files;
 pub mod memory_watchdog;
+pub mod speech_idle;
 pub mod notifications;
 pub mod ollama;
 pub mod onboarding;
@@ -569,6 +570,7 @@ pub fn run() {
             memory_tier::init(_app.handle());
             tuning::init(_app.handle());
             memory_watchdog::start(_app.handle().clone());
+            speech_idle::start();
 
             if memory_tier::needs_older_cpu_build() {
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};

@@ -2,7 +2,8 @@
 //! free and how much Swaraloka itself uses.
 //!
 //! When free memory runs low it releases the summary model if no summary is
-//! using it, and tells the UI once (`memory-pressure`), which asks the user to
+//! using it and the speech model if no recording or import is, and tells the
+//! UI once (`memory-pressure`), which asks the user to
 //! close other apps. It does not stop a recording or a summary.
 //!
 //! It also logs, once per episode, when Swaraloka and its summary helper use
@@ -61,6 +62,16 @@ pub struct MemoryPressure {
     pub recording: bool,
 }
 
+/// Log note for the models released on low memory.
+fn released_note(summary: bool, speech: bool) -> &'static str {
+    match (summary, speech) {
+        (true, true) => "; released the idle summary and speech models",
+        (true, false) => "; released the idle summary model",
+        (false, true) => "; released the idle speech model",
+        (false, false) => "",
+    }
+}
+
 pub fn start<R: Runtime>(app: AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         let mut sys = System::new();
@@ -83,18 +94,15 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
 
             let threshold = low_memory_threshold_mb(total_mb);
             if low.update(available_mb < threshold, available_mb > threshold * 3 / 2) {
-                let released =
+                let summary_released =
                     crate::summary::summary_engine::client::release_idle_summary_model().await;
+                let speech_released = crate::speech_idle::release_idle_speech_model().await;
                 let recording = crate::audio::recording_commands::is_recording().await;
                 warn!(
                     "Low memory: {} MB of {} MB free{}",
                     available_mb,
                     total_mb,
-                    if released {
-                        "; released the idle summary model"
-                    } else {
-                        ""
-                    }
+                    released_note(summary_released, speech_released)
                 );
                 if last_notice.map_or(true, |at| at.elapsed() >= NOTICE_INTERVAL) {
                     last_notice = Some(std::time::Instant::now());

@@ -138,6 +138,7 @@ The model (26.5 MB) is downloaded from a pinned Hugging Face revision only when 
 | Summary context, at most | 8,192 tokens | 8,192 tokens | 16,384 tokens |
 | Summary answer, at most | 2,048 tokens | 2,048 tokens | 4,096 tokens |
 | Summary model after use | released at once | kept for 5 minutes | kept for 5 minutes |
+| Unused speech model | unloaded after 2 minutes | unloaded after 5 minutes | unloaded after 10 minutes |
 
 On x86 CPUs without AVX2, Standard uses Whisper small, because Parakeet's runtime needs AVX2.
 
@@ -151,11 +152,13 @@ Peak memory stays near the target because the speech model and a local summary m
 * A summary that runs on this computer (built-in or Ollama) waits while a recording or re-transcription runs. The summary status reads `waiting` until then.
 * Starting a recording releases an idle summary model.
 
+Recording, import and re-transcription each unload the speech model when they finish. [speech_idle.rs](../frontend/src-tauri/src/speech_idle.rs) catches a model that stays loaded anyway (a recording that failed to start after loading it, or the other engine left loaded after the speech provider changed during a recording): every 30 seconds it checks, and it unloads the Whisper and Parakeet models once neither a recording, an import nor a re-transcription has used them for the tier's time. It unloads only if it can take the engine lifecycle lock at once and nothing is using the model then; an import sets its flag and then waits for that lock before it looks at the model, so it never finds a model that is about to go.
+
 `llama-helper` sizes each summary context to the prompt and answer, up to the tier's limit, rather than reserving the full window. It reads the prompt in 512-token batches and stores its cache at 8-bit precision (q8_0), falling back to 16-bit where the GPU backend does not support it. Long transcripts are split so that each part fits the tier's context.
 
 `llama-helper` asks llama.cpp how much memory each GPU has free (Metal, CUDA and Vulkan alike) before it loads a model. The whole model goes on the GPU when its weights and largest cache fit with 0.75 GB to spare; otherwise only the layers that fit do, and the rest run on the CPU. Without a GPU the model runs on the CPU. An integrated GPU counts only when there is no dedicated one.
 
-[memory_watchdog.rs](../frontend/src-tauri/src/memory_watchdog.rs) checks free memory every 5 seconds. When it falls below about 8% of RAM (at least 512 MB, at most 1.5 GB), it releases the summary model if no summary is using it and sends `memory-pressure`; the UI then asks the user to close other apps, at most once every 10 minutes. It never stops a recording or a summary. It also logs when Swaraloka and its summary helper use more than 1.25 times the tier's target.
+[memory_watchdog.rs](../frontend/src-tauri/src/memory_watchdog.rs) checks free memory every 5 seconds. When it falls below about 8% of RAM (at least 512 MB, at most 1.5 GB), it releases the summary model if no summary is using it and the speech model if no recording, import or re-transcription is, and sends `memory-pressure`; the UI then asks the user to close other apps, at most once every 10 minutes. It never stops a recording or a summary. It also logs when Swaraloka and its summary helper use more than 1.25 times the tier's target.
 
 Windows releases come in two builds: the standard one needs AVX2, and one for older CPUs uses no AVX at all (see [building](BUILDING.md#windows-distribution-builds)). The standard build asks people whose CPU lacks AVX2 to install the other one.
 
