@@ -42,6 +42,7 @@ graph TD
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
 *   **Search:** A full-text index in the same database covers meeting titles, transcripts and summaries. Database triggers keep it current, so every write path updates it. It uses SQLite's trigram tokenizer, which matches part of a word in any language and ignores case and accents. A meeting matches when it contains every word of the search, and words shorter than three characters fall back to `LIKE`. See [search.rs](../frontend/src-tauri/src/database/repositories/search.rs).
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
+*   **Summary templates:** A template lists the sections a summary is written in. Built-in templates ship with the app; people make and edit their own in Settings > Summary, saved as JSON in the app data folder (see the [templates README](../frontend/src-tauri/templates/README.md)). Template ids become file names, so they are limited to ASCII letters, digits, `_` and `-`.
 
 ## Frontend and Native Communication
 

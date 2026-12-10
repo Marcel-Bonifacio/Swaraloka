@@ -9,6 +9,7 @@ import { NotificationPreferences, StorageLocationsSettings } from '@/components/
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { MemorySettings } from '@/components/MemorySettings';
+import { TemplateSettings } from '@/components/TemplateSettings';
 import { LanguageSelection } from '@/components/LanguageSelection';
 import { About } from '@/components/About';
 import { SettingsSection } from '@/components/molecules/settings-section';
@@ -167,7 +168,12 @@ export default function SettingsPage() {
           )}
           {activeTab === 'recording' && <RecordingSettings />}
           {activeTab === 'transcription' && <TranscriptionTab />}
-          {activeTab === 'summary' && <SummaryModelSettings />}
+          {activeTab === 'summary' && (
+            <>
+              <SummaryModelSettings />
+              <TemplateSettings />
+            </>
+          )}
           {activeTab === 'storage' && <StorageLocationsSettings />}
           {activeTab === 'about' && <About />}
         </section>
