@@ -1,4 +1,5 @@
 import { useCallback, RefObject } from 'react';
+import { transcriptLine } from '@/lib/speakers';
 import type { MeetingSummary, Transcript } from '@/types';
 import type { SummaryViewRef } from '@/components/AISummary/SummaryView';
 import { toast } from 'sonner';
@@ -87,7 +88,7 @@ export function useCopyOperations({
     const header = `# ${meetingTitle ?? meeting.title}\n\n`;
     const date = `${new Date(meeting.created_at).toLocaleDateString()}\n\n`;
     const fullTranscript = allTranscripts
-      .map(t => `${formatTime(t.audio_start_time, t.timestamp)} ${t.text}  `)
+      .map(t => `${transcriptLine(formatTime(t.audio_start_time, t.timestamp), t.text, t.speaker_name)}  `)
       .join('\n');
 
     try {

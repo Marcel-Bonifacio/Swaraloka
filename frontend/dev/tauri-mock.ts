@@ -68,6 +68,16 @@ interface MockSegment {
   audio_end_time: number;
   duration: number;
   confidence: number;
+  /** 'mic' or 'system': the side of the call (recordings with both sides). */
+  speaker?: string;
+  speaker_id?: string;
+  speaker_group?: number;
+}
+
+interface MockPerson {
+  id: string;
+  name: string;
+  knowsVoice: boolean;
 }
 
 interface MockSummary {
@@ -205,6 +215,43 @@ export function installTauriMock(): void {
   let meetingCounter = meetings.length;
   const findMeeting = (id: string) => meetings.find((m) => m.id === id);
 
+  // Speakers: synthetic people, and the first meeting already has names and unnamed voices.
+  const speakerModel = { downloaded: true, downloading: false };
+  const people: MockPerson[] = [
+    { id: 'me', name: 'Me', knowsVoice: true },
+    { id: 'person-ana', name: 'Ana', knowsVoice: true },
+  ];
+  meetings[0].transcripts.forEach((t, i) => {
+    const turn = Math.floor(i / 3) % 4;
+    if (turn === 0) t.speaker = 'mic';
+    else {
+      t.speaker = 'system';
+      if (turn === 1) t.speaker_id = 'person-ana';
+      else t.speaker_group = turn - 1;
+    }
+  });
+  meetings[1].transcripts.forEach((t, i) => (t.speaker = Math.floor(i / 2) % 2 === 0 ? 'mic' : 'system'));
+  const speakerName = (t: MockSegment) => {
+    const person = people.find((p) => p.id === (t.speaker_id ?? (t.speaker === 'mic' ? 'me' : undefined)));
+    if (person) return person.name;
+    if (t.speaker_group !== undefined) return `Speaker ${t.speaker_group}`;
+    return t.speaker === 'system' ? 'Others' : undefined;
+  };
+  const present = (t: MockSegment) => {
+    const { speaker: _source, ...rest } = t;
+    return { ...rest, speaker_name: speakerName(t) };
+  };
+  const personNamed = (name: string) => {
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 60);
+    let person = people.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+    if (!person) {
+      person = { id: `person-${people.length + 1}`, name: clean, knowsVoice: false };
+      people.push(person);
+    }
+    person.knowsVoice = true;
+    return person;
+  };
+
   let onboardingCompleted = !flags.onboarding;
   const store = new Map<string, unknown>([['show_recording_notification', true]]);
 
@@ -309,6 +356,7 @@ export function installTauriMock(): void {
       audio_end_time: rec.seconds,
       duration: rec.seconds - start,
       confidence: 0.6 + ((rec.seq * 13) % 40) / 100,
+      speaker: Math.floor((rec.seq - 1) / 2) % 2 === 0 ? 'mic' : 'system',
     };
     rec.segments.push(segment);
     emit('transcript-update', {
@@ -322,6 +370,7 @@ export function installTauriMock(): void {
       audio_start_time: segment.audio_start_time,
       audio_end_time: segment.audio_end_time,
       duration: segment.duration,
+      speaker: segment.speaker,
     });
   }
 
@@ -456,7 +505,13 @@ export function installTauriMock(): void {
     api_get_meeting: ({ meetingId }) => {
       const m = findMeeting(meetingId);
       if (!m) throw 'Meeting not found';
-      return { id: m.id, title: m.title, created_at: m.created_at, updated_at: m.created_at, transcripts: m.transcripts };
+      return {
+        id: m.id,
+        title: m.title,
+        created_at: m.created_at,
+        updated_at: m.created_at,
+        transcripts: m.transcripts.map(present),
+      };
     },
     api_get_meeting_metadata: ({ meetingId }) => {
       const m = findMeeting(meetingId);
@@ -465,7 +520,11 @@ export function installTauriMock(): void {
     },
     api_get_meeting_transcripts: ({ meetingId, limit = 100, offset = 0 }) => {
       const all = findMeeting(meetingId)?.transcripts ?? [];
-      return { transcripts: all.slice(offset, offset + limit), total_count: all.length, has_more: offset + limit < all.length };
+      return {
+        transcripts: all.slice(offset, offset + limit).map(present),
+        total_count: all.length,
+        has_more: offset + limit < all.length,
+      };
     },
     api_save_meeting_title: ({ meetingId, title }) => {
       const m = findMeeting(meetingId);
@@ -487,6 +546,78 @@ export function installTauriMock(): void {
       return { status: 'success', message: 'Transcript saved', meeting_id: id };
     },
     open_meeting_folder: () => null,
+
+    // Speakers
+    speakers_model_status: () => ({ ...speakerModel, sizeBytes: 26_534_127 }),
+    speakers_download_model: async () => {
+      speakerModel.downloading = true;
+      await simulateDownload(26.5, (progress) =>
+        emit('speaker-model-progress', { downloaded: Math.round(265_341.27 * progress), total: 26_534_127 }),
+      );
+      speakerModel.downloading = false;
+      speakerModel.downloaded = true;
+      return null;
+    },
+    speakers_delete_model: () => {
+      speakerModel.downloaded = false;
+      return null;
+    },
+    api_find_speakers: async ({ meetingId }) => {
+      const m = findMeeting(meetingId);
+      if (!m) throw 'Meeting not found';
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const unnamed = m.transcripts.filter((t) => !t.speaker_id && t.speaker !== 'mic');
+      unnamed.forEach((t, i) => (t.speaker_group = (Math.floor(i / 3) % 2) + 1));
+      emit('speakers-updated', { meetingId });
+      return { lines: unnamed.length, speakers: unnamed.length ? Math.min(2, unnamed.length) : 0, recognised: 0 };
+    },
+    api_list_people: () =>
+      people.map((p) => ({
+        ...p,
+        lines: meetings
+          .flatMap((m) => m.transcripts)
+          .filter((t) => (t.speaker_id ?? (t.speaker === 'mic' ? 'me' : undefined)) === p.id).length,
+      })),
+    api_name_speaker: ({ meetingId, group, personId, transcriptId, name }) => {
+      const m = findMeeting(meetingId);
+      if (!m) throw 'Meeting not found';
+      const targets = m.transcripts.filter((t) =>
+        group != null
+          ? t.speaker_group === group && !t.speaker_id
+          : personId != null
+            ? t.speaker_id === personId
+            : t.id === transcriptId,
+      );
+      const person = String(name ?? '').trim() ? personNamed(String(name)) : null;
+      if (!person && group != null) throw 'Type a name.';
+      targets.forEach((t) => {
+        t.speaker_id = person?.id;
+        t.speaker_group = undefined;
+      });
+      emit('speakers-updated', { meetingId });
+      return null;
+    },
+    api_rename_person: ({ id, name }) => {
+      const clean = String(name).trim();
+      if (people.some((p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase())) {
+        throw `Someone is already called ${clean}.`;
+      }
+      const person = people.find((p) => p.id === id);
+      if (person && clean) person.name = clean;
+      return null;
+    },
+    api_delete_person: ({ id }) => {
+      if (id === 'me') {
+        people[0].knowsVoice = false;
+        return null;
+      }
+      meetings.forEach((m) => m.transcripts.forEach((t) => t.speaker_id === id && (t.speaker_id = undefined)));
+      people.splice(
+        people.findIndex((p) => p.id === id),
+        1,
+      );
+      return null;
+    },
     open_external_url: () => null,
     open_recordings_folder: () => null,
     open_database_folder: () => null,
@@ -729,6 +860,7 @@ export function installTauriMock(): void {
         display_time: s.timestamp,
         confidence: s.confidence,
         sequence_id: i + 1,
+        speaker: s.speaker,
       })),
     get_transcription_status: () => ({ chunks_in_queue: 0, is_processing: false, last_activity_ms: 0 }),
     start_recording_with_devices_and_meeting: async ({ meetingName }) => {

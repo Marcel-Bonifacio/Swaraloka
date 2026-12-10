@@ -16,6 +16,14 @@ export interface Transcript {
   audio_start_time?: number; // Seconds from recording start (e.g., 125.3)
   audio_end_time?: number;   // Seconds from recording start (e.g., 128.6)
   duration?: number;          // Segment duration in seconds (e.g., 3.3)
+  /** Live lines: the side of the call, 'mic' (you) or 'system' (the other people). */
+  speaker?: string;
+  /** Saved lines: who said it, like "Ana", "Speaker 2", "Me" or "Others". */
+  speaker_name?: string;
+  /** Saved lines: the person the line is given to. */
+  speaker_id?: string;
+  /** Saved lines: the unnamed voice it belongs to, numbered within the meeting. */
+  speaker_group?: number;
 }
 
 export interface TranscriptUpdate {
@@ -30,6 +38,8 @@ export interface TranscriptUpdate {
   audio_start_time: number; // Seconds from recording start
   audio_end_time: number;   // Seconds from recording start
   duration: number;          // Segment duration in seconds
+  /** 'mic' (you) or 'system' (the other people), when both sides are recorded. */
+  speaker?: string;
 }
 
 export interface Block {
@@ -141,4 +151,9 @@ export interface TranscriptSegmentData {
   endTime?: number; // audio_end_time in seconds
   text: string;
   confidence?: number;
+  /** Who said it, if known. */
+  speaker?: string;
+  /** For naming: the person the line is given to, or its unnamed voice. */
+  speakerId?: string;
+  speakerGroup?: number;
 }

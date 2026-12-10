@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { liveSpeakerName } from '@/lib/speakers';
 import type { Transcript, TranscriptSegmentData } from '@/types';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -16,6 +17,8 @@ interface TranscriptPanelProps {
   totalCount?: number;
   loadedCount?: number;
   onLoadMore?: () => void;
+  /** Renders a speaker's name, e.g. as a button to change it. */
+  renderSpeaker?: (segment: TranscriptSegmentData) => React.ReactNode;
 }
 
 /** The Transcript tab: the saved transcript in one readable column (the header shows the count). */
@@ -30,6 +33,7 @@ export function TranscriptPanel({
   totalCount,
   loadedCount,
   onLoadMore,
+  renderSpeaker,
 }: TranscriptPanelProps) {
   const { showConfidenceIndicator } = useConfig();
 
@@ -44,6 +48,9 @@ export function TranscriptPanel({
       endTime: t.audio_end_time,
       text: t.text,
       confidence: t.confidence,
+      speaker: t.speaker_name ?? liveSpeakerName(t.speaker),
+      speakerId: t.speaker_id,
+      speakerGroup: t.speaker_group,
     }));
   }, [transcripts, usePagination, segments]);
 
@@ -58,6 +65,7 @@ export function TranscriptPanel({
           isProcessing={false}
           isStopping={false}
           enableStreaming={false}
+          renderSpeaker={renderSpeaker}
           showConfidence={showConfidenceIndicator}
           disableAutoScroll={disableAutoScroll}
           hasMore={hasMore}

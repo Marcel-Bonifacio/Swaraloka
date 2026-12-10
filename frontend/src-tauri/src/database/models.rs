@@ -35,6 +35,18 @@ pub struct Transcript {
     pub audio_start_time: Option<f64>,
     pub audio_end_time: Option<f64>,
     pub duration: Option<f64>,
+    /// "mic" or "system": the side of the call a live line came from.
+    #[sqlx(default)]
+    pub speaker: Option<String>,
+    /// The person the line is given to.
+    #[sqlx(default)]
+    pub speaker_id: Option<String>,
+    /// The unnamed voice the line belongs to, numbered within the meeting.
+    #[sqlx(default)]
+    pub speaker_group: Option<i64>,
+    /// The person's name (or yours, for microphone lines), when the query joins `people`.
+    #[sqlx(default)]
+    pub speaker_name: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
