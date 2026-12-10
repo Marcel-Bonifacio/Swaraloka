@@ -85,6 +85,8 @@ pub struct ModelInfo {
 struct ArtifactSpec {
     filename: &'static str,
     exact_bytes: u64,
+    /// Published SHA-256, checked after download and before load (see `model_files`).
+    sha256: Option<&'static str>,
 }
 
 struct ModelSpec {
@@ -104,17 +106,49 @@ impl ModelSpec {
 }
 
 const PARAKEET_V3_ARTIFACTS: &[ArtifactSpec] = &[
-    ArtifactSpec { filename: "encoder-model.int8.onnx", exact_bytes: 652_183_999 },
-    ArtifactSpec { filename: "decoder_joint-model.int8.onnx", exact_bytes: 18_202_004 },
-    ArtifactSpec { filename: "nemo128.onnx", exact_bytes: 139_764 },
-    ArtifactSpec { filename: "vocab.txt", exact_bytes: 93_939 },
+    ArtifactSpec {
+        filename: "encoder-model.int8.onnx",
+        exact_bytes: 652_183_999,
+        sha256: Some("6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09"),
+    },
+    ArtifactSpec {
+        filename: "decoder_joint-model.int8.onnx",
+        exact_bytes: 18_202_004,
+        sha256: Some("eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70"),
+    },
+    ArtifactSpec {
+        filename: "nemo128.onnx",
+        exact_bytes: 139_764,
+        sha256: Some("a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f"),
+    },
+    ArtifactSpec {
+        filename: "vocab.txt",
+        exact_bytes: 93_939,
+        sha256: Some("d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+    },
 ];
 
 const PARAKEET_V2_ARTIFACTS: &[ArtifactSpec] = &[
-    ArtifactSpec { filename: "encoder-model.int8.onnx", exact_bytes: 652_184_014 },
-    ArtifactSpec { filename: "decoder_joint-model.int8.onnx", exact_bytes: 8_998_286 },
-    ArtifactSpec { filename: "nemo128.onnx", exact_bytes: 139_764 },
-    ArtifactSpec { filename: "vocab.txt", exact_bytes: 9_384 },
+    ArtifactSpec {
+        filename: "encoder-model.int8.onnx",
+        exact_bytes: 652_184_014,
+        sha256: Some("3e0581fda6ab843888b51e56d7ee78b6d5bc3237ec113af1f732d1d5286aa155"),
+    },
+    ArtifactSpec {
+        filename: "decoder_joint-model.int8.onnx",
+        exact_bytes: 8_998_286,
+        sha256: Some("a449f49acd68979d418651dd2dcb737cc0f1bf0225e009e29ee326354edbf7d3"),
+    },
+    ArtifactSpec {
+        filename: "nemo128.onnx",
+        exact_bytes: 139_764,
+        sha256: Some("a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f"),
+    },
+    ArtifactSpec {
+        filename: "vocab.txt",
+        exact_bytes: 9_384,
+        sha256: Some("ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"),
+    },
 ];
 
 const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
@@ -428,6 +462,33 @@ impl ParakeetEngine {
         Ok(())
     }
 
+    /// Checks every file with a published checksum: instant for files verified since they
+    /// last changed, a full hash otherwise. After a download a file that fails is deleted,
+    /// so a retry fetches it again instead of skipping a file of the right size.
+    async fn verify_artifacts(
+        model_dir: &Path,
+        artifacts: &[ArtifactSpec],
+        delete_failed: bool,
+    ) -> Result<()> {
+        for artifact in artifacts {
+            if let Some(sha256) = artifact.sha256 {
+                let path = model_dir.join(artifact.filename);
+                if let Err(e) =
+                    crate::model_files::check_before_load(&path, artifact.exact_bytes, sha256).await
+                {
+                    if delete_failed {
+                        crate::model_files::forget(&path);
+                        if let Err(remove) = fs::remove_file(&path).await {
+                            log::warn!("Failed to delete {}: {}", artifact.filename, remove);
+                        }
+                    }
+                    return Err(anyhow!("{}: {}", artifact.filename, e));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Load a Parakeet model
     pub async fn load_model(&self, model_name: &str) -> Result<()> {
         let model_info = {
@@ -455,6 +516,10 @@ impl ParakeetEngine {
                     );
                 }
                 self.unload_model_locked().await;
+
+                if let Some(spec) = find_model_spec(model_name) {
+                    Self::verify_artifacts(&model_info.path, spec.artifacts, false).await?;
+                }
 
                 log::info!("Loading Parakeet model: {}", model_name);
 
@@ -854,8 +919,7 @@ impl ParakeetEngine {
             .await
             .map_err(|error| anyhow!("Failed to create model directory: {}", error))?;
 
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("Swaraloka/", env!("CARGO_PKG_VERSION")))
+        let client = crate::model_files::builder()
             .tcp_nodelay(true)
             .pool_max_idle_per_host(1)
             .timeout(Duration::from_secs(3600))
@@ -1135,6 +1199,11 @@ impl ParakeetEngine {
         if result.is_ok() && !active_download.cancellation.is_cancelled() {
             let final_progress = result.expect("successful transfer must carry final progress");
             result = Self::validate_model_directory(model_dir, artifacts).map(|()| final_progress);
+            if result.is_ok() {
+                if let Err(error) = Self::verify_artifacts(model_dir, artifacts, true).await {
+                    result = Err(error);
+                }
+            }
         }
 
         #[cfg(test)]
@@ -1230,12 +1299,23 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::sync::oneshot;
+    #[test]
+    fn every_published_artifact_has_a_checksum_and_pinned_source() {
+        for spec in PARAKEET_MODEL_SPECS {
+            assert!(spec.source_base_url.starts_with("https://huggingface.co/"));
+            assert!(!spec.source_base_url.ends_with("/main"));
+            for artifact in spec.artifacts {
+                assert!(artifact.sha256.is_some_and(|h| h.len() == 64), "{}", artifact.filename);
+            }
+        }
+    }
+
     const TEST_MODEL_NAME: &str = "parakeet-test";
     const SMALL_ARTIFACTS: &[ArtifactSpec] = &[
-        ArtifactSpec { filename: "encoder.bin", exact_bytes: 4 },
-        ArtifactSpec { filename: "decoder.bin", exact_bytes: 3 },
-        ArtifactSpec { filename: "nemo.bin", exact_bytes: 2 },
-        ArtifactSpec { filename: "vocab.txt", exact_bytes: 1 },
+        ArtifactSpec { filename: "encoder.bin", exact_bytes: 4, sha256: None },
+        ArtifactSpec { filename: "decoder.bin", exact_bytes: 3, sha256: None },
+        ArtifactSpec { filename: "nemo.bin", exact_bytes: 2, sha256: None },
+        ArtifactSpec { filename: "vocab.txt", exact_bytes: 1, sha256: None },
     ];
     const SMALL_MODEL_SPECS: &[ModelSpec] = &[ModelSpec {
         name: TEST_MODEL_NAME,
@@ -1562,6 +1642,7 @@ mod tests {
         const ARTIFACTS: &[ArtifactSpec] = &[ArtifactSpec {
             filename: "near.bin",
             exact_bytes: 100,
+            sha256: None,
         }];
         const PREFIX: &[u8] = &[b'A'; 99];
 
@@ -1655,6 +1736,7 @@ mod tests {
         const ARTIFACTS: &[ArtifactSpec] = &[ArtifactSpec {
             filename: "model.bin",
             exact_bytes: 4,
+            sha256: None,
         }];
         let (_temp_dir, engine, model_dir) = test_engine().await;
         fs::create_dir_all(&model_dir).await.expect("create model directory");
@@ -1698,6 +1780,7 @@ mod tests {
         const ARTIFACTS: &[ArtifactSpec] = &[ArtifactSpec {
             filename: "model.bin",
             exact_bytes: 4,
+            sha256: None,
         }];
         let (_temp_dir, engine, model_dir) = test_engine().await;
         fs::create_dir_all(&model_dir).await.expect("create model directory");
@@ -1743,10 +1826,12 @@ mod tests {
             ArtifactSpec {
                 filename: "complete.bin",
                 exact_bytes: 1,
+                sha256: None,
             },
             ArtifactSpec {
                 filename: "target.bin",
                 exact_bytes: 4,
+                sha256: None,
             },
         ];
         let cases = vec![
@@ -1886,6 +1971,7 @@ mod tests {
         const ARTIFACTS: &[ArtifactSpec] = &[ArtifactSpec {
             filename: "model.bin",
             exact_bytes: 4,
+            sha256: None,
         }];
         let (_temp_dir, engine, model_dir) = test_engine().await;
         let hook = Arc::new(DownloadStateTestHook {

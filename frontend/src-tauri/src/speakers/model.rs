@@ -74,10 +74,7 @@ async fn download_inner<R: Runtime>(app: &AppHandle<R>, progress: impl Fn(u64, u
     tokio::fs::create_dir_all(dir).await?;
     let partial = path.with_extension("onnx.part");
 
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Swaraloka/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .build()?;
+    let client = crate::model_files::client()?;
     let response = client
         .get(MODEL_URL)
         .send()
@@ -128,12 +125,17 @@ async fn download_inner<R: Runtime>(app: &AppHandle<R>, progress: impl Fn(u64, u
         ));
     }
     tokio::fs::rename(&partial, &path).await?;
+    // Records the check, so the first load doesn't hash the file again.
+    crate::model_files::verify_async(path.clone(), MODEL_BYTES, MODEL_SHA256)
+        .await
+        .map_err(|e| anyhow!(e))?;
     log::info!("Voice model downloaded");
     Ok(())
 }
 
 pub fn delete<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
     let path = model_path(app)?;
+    crate::model_files::forget(&path);
     for p in [path.clone(), path.with_extension("onnx.part")] {
         if p.exists() {
             std::fs::remove_file(&p)?;
@@ -148,6 +150,10 @@ pub struct VoiceModel {
 
 impl VoiceModel {
     pub fn load(path: &Path) -> Result<Self> {
+        // Checked once against its published checksum, again only if the file changes.
+        if !crate::model_files::is_verified(path, MODEL_BYTES, MODEL_SHA256) {
+            crate::model_files::verify(path, MODEL_BYTES, MODEL_SHA256).map_err(|e| anyhow!(e))?;
+        }
         crate::ensure_onnx_runtime_available()?;
         let session = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)?

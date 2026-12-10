@@ -96,6 +96,18 @@ Local speech recognition is implemented through the Whisper and Parakeet provide
 
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Use the current initialization and loading code as the source of truth rather than hardcoding storage paths or assuming runtime GPU fallback. See the [build instructions](BUILDING.md) and [GPU acceleration guide](GPU_ACCELERATION.md) for platform setup.
 
+### Model downloads
+
+Every model the app downloads (Whisper, Parakeet, the built-in summary models and the voice model) is listed with a Hugging Face commit, its exact size and its SHA-256: Whisper and summary models in [model_files.rs](../frontend/src-tauri/src/model_files.rs), Parakeet files in [parakeet_engine.rs](../frontend/src-tauri/src/parakeet_engine/parakeet_engine.rs), the voice model in [speakers/model.rs](../frontend/src-tauri/src/speakers/model.rs).
+
+- Downloads use https only and follow redirects only to Hugging Face hosts.
+- A download larger than the listed size stops. A finished one is hashed, and a file that doesn't match is deleted.
+- A verified file gets a `<file>.verified` note with its hash, size and modification time. Before a model loads, the note is compared with the file; a file without one (from an earlier version) or changed since is hashed again first. A file that fails is not loaded.
+
+To move a model to a newer upload, change its commit, size and hash together.
+
+The summary model runs in `llama-helper`, which release builds start only from the app's own folder (debug builds also accept `SWARALOKA_LLAMA_HELPER` or the workspace build). It starts with a cleared environment, apart from a short list of system variables, and a reply over 8 MiB restarts it.
+
 ### Vocabulary and the second pass
 
 [tuning/](../frontend/src-tauri/src/tuning/) holds the custom vocabulary and the second-pass choice (stored in `transcription-tuning.json`). Whisper gets the terms as prompt tokens (at most 200, built from the first terms that fit in 600 characters); a result that is the whole prompt, or three or more of its terms in prompt order, is dropped, because Whisper can repeat its prompt on noise. Every engine's output, live, re-transcribed or imported, is then corrected: a whole-word, case-insensitive match of a term or one of its other spellings is replaced with the term as written. A term that reads like a capitalised word (Will, May) is not re-capitalised when only its first letter differs, and in scripts written without spaces (Chinese, Japanese, Thai and similar) terms are found inside running text.
