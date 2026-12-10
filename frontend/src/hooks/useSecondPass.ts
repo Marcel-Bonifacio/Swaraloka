@@ -30,6 +30,8 @@ export function useSecondPass(meetingId: string | null, enabled: boolean, onUpda
     const toastId = `second-pass-${meetingId}`;
     let cancelled = false;
     let running = false;
+    // How a pass for this meeting ended, if that was heard before the status below came back.
+    let endedEarly: 'complete' | 'error' | null = null;
     const unlisteners: UnlistenFn[] = [];
     const keep = (unlisten: UnlistenFn) => (cancelled ? unlisten() : unlisteners.push(unlisten));
     const finish = () => {
@@ -49,7 +51,11 @@ export function useSecondPass(meetingId: string | null, enabled: boolean, onUpda
         );
         keep(
           await listen<RetranscriptionEvent>('retranscription-complete', ({ payload }) => {
-            if (!running || payload.meeting_id !== meetingId) return;
+            if (payload.meeting_id !== meetingId) return;
+            if (!running) {
+              endedEarly = 'complete';
+              return;
+            }
             toast.success('Transcript updated.', { id: toastId });
             finish();
             onUpdatedRef.current();
@@ -57,18 +63,36 @@ export function useSecondPass(meetingId: string | null, enabled: boolean, onUpda
         );
         keep(
           await listen<RetranscriptionEvent>('retranscription-error', ({ payload }) => {
-            if (!running || payload.meeting_id !== meetingId) return;
+            if (payload.meeting_id !== meetingId) return;
+            if (!running) {
+              endedEarly = endedEarly ?? 'error';
+              return;
+            }
+            toast("Couldn't finish the second pass. The first transcript is kept.", { id: toastId });
+            finish();
+          }),
+        );
+        // Sent however the pass ends, so a pass that stopped without a result doesn't leave the page waiting.
+        keep(
+          await listen<RetranscriptionEvent>('second-pass-finished', ({ payload }) => {
+            if (payload.meeting_id !== meetingId) return;
+            if (!running) {
+              endedEarly = endedEarly ?? 'error';
+              return;
+            }
             toast("Couldn't finish the second pass. The first transcript is kept.", { id: toastId });
             finish();
           }),
         );
         const current = await invoke<string | null>('tuning_second_pass_status');
         if (cancelled) return;
-        if (current === meetingId) {
+        if (current === meetingId && endedEarly === null) {
           running = true;
           setState('running');
           toast.loading('Improving the transcript…', { id: toastId });
         } else {
+          // A pass that finished while we were asking still changed the transcript.
+          if (endedEarly === 'complete') onUpdatedRef.current();
           setState('idle');
         }
       } catch (error) {

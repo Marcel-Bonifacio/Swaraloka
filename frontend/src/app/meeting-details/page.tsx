@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useConfig } from "@/contexts/ConfigContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
 import { useSecondPass } from "@/hooks/useSecondPass";
+import { clearSummaryOwed, isSummaryOwed } from "@/lib/tuning";
 import { parseSummaryContent } from "@/lib/summary-content";
 
 interface MeetingDetailsResponse {
@@ -52,7 +53,9 @@ function MeetingDetailsContent() {
   } = usePaginatedTranscripts({ meetingId: meetingId || '' });
 
   // A second pass started after recording replaces the transcript; the summary waits for it.
-  const secondPass = useSecondPass(meetingId, source === 'recording', refetch);
+  // The meeting may also be opened from the sidebar while the pass runs, so follow it there too.
+  const summaryOwed = !!meetingId && isSummaryOwed(meetingId);
+  const secondPass = useSecondPass(meetingId, source === 'recording' || summaryOwed, refetch);
 
   // Check if gemma3:1b model is available in Ollama
   const checkForGemmaModel = useCallback(async (): Promise<boolean> => {
@@ -71,12 +74,14 @@ function MeetingDetailsContent() {
   const setupAutoGeneration = useCallback(async () => {
     if (hasCheckedAutoGen) return; // Only check once
 
-    // Only auto-generate if navigated from recording
-    if (source !== 'recording') {
+    // Only auto-generate if navigated from recording, or if a summary is still owed after the second pass
+    if (source !== 'recording' && !summaryOwed) {
       console.log('Not from recording navigation, skipping auto-generation');
       setHasCheckedAutoGen(true);
       return;
     }
+
+    if (meetingId) clearSummaryOwed(meetingId);
 
     // Respect user's auto-summary toggle preference
     if (!isAutoSummary) {
@@ -120,7 +125,7 @@ function MeetingDetailsContent() {
     }
 
     setHasCheckedAutoGen(true);
-  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary]);
+  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary, summaryOwed, meetingId]);
 
   // Sync meeting metadata from pagination hook to meeting details state
   useEffect(() => {

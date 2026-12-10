@@ -8,9 +8,15 @@ afterAll(() => {
 });
 
 let runningFor: string | null = 'm1';
+let beforeStatus: (() => void) | null = null;
 const handlers = new Map<string, (event: { payload: Record<string, unknown> }) => void>();
 const toasts: string[] = [];
-mock.module('@tauri-apps/api/core', () => ({ invoke: mock(async () => runningFor) }));
+mock.module('@tauri-apps/api/core', () => ({
+  invoke: mock(async () => {
+    beforeStatus?.();
+    return runningFor;
+  }),
+}));
 mock.module('@tauri-apps/api/event', () => ({
   listen: mock(async (name: string, handler: (event: { payload: Record<string, unknown> }) => void) => {
     handlers.set(name, handler);
@@ -34,6 +40,7 @@ afterEach(async () => {
   handlers.clear();
   toasts.length = 0;
   runningFor = 'm1';
+  beforeStatus = null;
 });
 
 const states: string[] = [];
@@ -91,4 +98,23 @@ test('is idle at once when no pass runs for this meeting or it was not just reco
   await act(async () => renderer?.unmount());
   await mount({ meetingId: 'm1', enabled: false, onUpdated: () => {} });
   expect(states.length > 0 && states.every((state) => state === 'idle')).toBe(true);
+});
+
+test('a pass that stops without a result lets the summary go ahead', async () => {
+  const onUpdated = mock(() => {});
+  await mount({ meetingId: 'm1', enabled: true, onUpdated });
+  expect(states.at(-1)).toBe('running');
+  await emit('second-pass-finished', { meeting_id: 'm1' });
+  expect(states.at(-1)).toBe('idle');
+  expect(onUpdated).not.toHaveBeenCalled();
+  expect(toasts.at(-1)).toContain("Couldn't finish the second pass");
+});
+
+test('a pass that finishes while the page is asking still refreshes the transcript', async () => {
+  const onUpdated = mock(() => {});
+  // The status still names the meeting: the job clears it just after it reports.
+  beforeStatus = () => handlers.get('retranscription-complete')?.({ payload: { meeting_id: 'm1' } });
+  await mount({ meetingId: 'm1', enabled: true, onUpdated });
+  expect(states.at(-1)).toBe('idle');
+  expect(onUpdated).toHaveBeenCalledTimes(1);
 });

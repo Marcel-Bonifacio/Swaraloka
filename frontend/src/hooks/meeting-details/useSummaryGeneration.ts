@@ -110,7 +110,7 @@ export function useSummaryGeneration({
   const getSummaryStatusMessage = useCallback((status: SummaryStatus) => {
     switch (status) {
       case 'waiting':
-        return 'Waiting for the recording to finish…';
+        return 'Waiting for transcription to finish…';
       case 'processing':
         return 'Reading the transcript…';
       case 'summarizing':

@@ -58,6 +58,8 @@ pub fn clean(words: Vec<Word>) -> Vec<Word> {
 struct Pattern {
     lower: Vec<char>,
     term: String,
+    /// The term itself rather than one of its other spellings.
+    is_term: bool,
 }
 
 /// The vocabulary ready to use: the Whisper prompt and the corrections.
@@ -110,11 +112,12 @@ impl Prepared {
         let mut patterns: Vec<Pattern> = words
             .iter()
             .flat_map(|w| {
-                std::iter::once(&w.term)
-                    .chain(w.heard_as.iter())
-                    .map(|spelling| Pattern {
+                std::iter::once((&w.term, true))
+                    .chain(w.heard_as.iter().map(|h| (h, false)))
+                    .map(|(spelling, is_term)| Pattern {
                         lower: lower(spelling),
                         term: w.term.clone(),
+                        is_term,
                     })
             })
             .filter(|p| !p.lower.is_empty())
@@ -133,7 +136,9 @@ impl Prepared {
         self.prompt.as_deref()
     }
 
-    /// Replaces whole-word matches of each term and its other spellings with the term.
+    /// Replaces whole-word matches of each term and its other spellings with the term. The term
+    /// itself is not re-capitalised when only its first letter differs: a name like Will or May
+    /// is also an ordinary word.
     pub fn apply(&self, text: &str) -> String {
         if self.patterns.is_empty() {
             return text.to_string();
@@ -142,13 +147,15 @@ impl Prepared {
         let mut out = String::with_capacity(text.len());
         let mut i = 0;
         while i < chars.len() {
-            let at_start = i == 0 || !chars[i - 1].is_alphanumeric();
+            let at_start = i == 0 || !joins_words(chars[i - 1]);
             let found = at_start
                 .then(|| {
                     self.patterns.iter().find_map(|p| {
                         let end = match_at(&chars, i, &p.lower)?;
-                        let at_end = end == chars.len() || !chars[end].is_alphanumeric();
-                        at_end.then_some((end, &p.term))
+                        let at_end = end == chars.len() || !joins_words(chars[end]);
+                        let ordinary_word =
+                            p.is_term && only_first_letter_differs(&chars[i..end], &p.term);
+                        (at_end && !ordinary_word).then_some((end, &p.term))
                     })
                 })
                 .flatten();
@@ -166,16 +173,55 @@ impl Prepared {
         out
     }
 
-    /// Whisper sometimes repeats its prompt when it hears only noise. A result that is a run of
-    /// two or more terms straight from the prompt is treated as that, not as speech.
+    /// Whisper sometimes repeats its prompt when it hears only noise. A result that is the whole
+    /// prompt, or a run of three or more of its terms in prompt order, is treated as that, not as
+    /// speech. Shorter runs are kept: "Ana, Ben" is more likely said than echoed.
     pub fn is_prompt_echo(&self, text: &str) -> bool {
         if self.prompt.is_none() {
             return false;
         }
         let norm = normalize(text);
-        let norm = norm.trim_end_matches(',');
-        norm.contains(',') && self.prompt_norm.contains(norm)
+        let said: Vec<&str> = norm
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .collect();
+        if said.is_empty() {
+            return false;
+        }
+        let prompt: Vec<&str> = self.prompt_norm.split(',').map(str::trim).collect();
+        said == prompt
+            || (said.len() >= 3 && prompt.windows(said.len()).any(|run| run == said.as_slice()))
     }
+}
+
+/// Whether a character continues a word, so a term can't start or end next to it. Scripts written
+/// without spaces between words (Chinese, Japanese, Thai and similar) never do, or a term in
+/// running text there would never be found.
+fn joins_words(c: char) -> bool {
+    c.is_alphanumeric()
+        && !matches!(c as u32,
+            0x0E00..=0x0EFF // Thai, Lao
+            | 0x1000..=0x109F // Myanmar
+            | 0x1780..=0x17FF // Khmer
+            | 0x3040..=0x30FF // Hiragana, Katakana
+            | 0x31F0..=0x31FF // Katakana extensions
+            | 0x3400..=0x4DBF // CJK extension A
+            | 0x4E00..=0x9FFF // CJK ideographs
+            | 0xF900..=0xFAFF // CJK compatibility ideographs
+            | 0xFF66..=0xFF9F // Half-width katakana
+            | 0x20000..=0x3134F // CJK extensions B to G
+        )
+}
+
+/// True when `found` is `term` with only the case of its first letter changed, and the term reads
+/// like a capitalised word (Will, Mark), not a code such as C++ or Q3.
+fn only_first_letter_differs(found: &[char], term: &str) -> bool {
+    let term: Vec<char> = term.chars().collect();
+    found.len() == term.len()
+        && found.first() != term.first()
+        && found[1..] == term[1..]
+        && term[1..].iter().any(|c| c.is_lowercase())
 }
 
 /// The index just past a case-insensitive match of `pattern` starting at `start`.
@@ -237,7 +283,13 @@ mod tests {
             v.apply("I opened swara loka, then SWARALOKA's settings."),
             "I opened Swaraloka, then Swaraloka's settings."
         );
-        assert_eq!(v.apply("Anna Lima and ana met."), "Ana Lima and Ana met.");
+        assert_eq!(v.apply("Anna Lima and ANA met."), "Ana Lima and Ana met.");
+        // A name that is also a word is left alone when only its first letter differs.
+        let names = Prepared::new(&[word("Will", &[]), word("May", &["mae"])]);
+        assert_eq!(
+            names.apply("I will go in may, said mae"),
+            "I will go in may, said May"
+        );
         // Not inside other words.
         assert_eq!(v.apply("banana and analysis"), "banana and analysis");
         assert_eq!(v.apply("we use c++ daily"), "we use C++ daily");
@@ -249,7 +301,7 @@ mod tests {
     fn handles_letters_that_change_length_in_lower_case() {
         let v = Prepared::new(&[word("İstanbul", &[]), word("Élodie", &[])]);
         assert_eq!(
-            v.apply("we flew to İSTANBUL with élodie"),
+            v.apply("we flew to İSTANBUL with ÉLODIE"),
             "we flew to İstanbul with Élodie"
         );
         assert_eq!(v.apply("İ"), "İ");
@@ -277,11 +329,28 @@ mod tests {
             word("Ana Lima", &[]),
         ]);
         assert!(v.is_prompt_echo("Swaraloka, Kubernetes, Ana Lima."));
-        assert!(v.is_prompt_echo(" kubernetes, ana lima"));
+        assert!(v.is_prompt_echo(" swaraloka, kubernetes, ana lima"));
+        // Two terms may well be speech, and pieces of terms are never an echo.
+        assert!(!v.is_prompt_echo("Kubernetes, Ana Lima."));
+        assert!(!v.is_prompt_echo("loka, kubernetes, ana"));
         assert!(!v.is_prompt_echo("Ana Lima"));
         assert!(!v.is_prompt_echo("Kubernetes"));
         assert!(!v.is_prompt_echo("We moved Swaraloka to Kubernetes, Ana said."));
         assert!(!v.is_prompt_echo(""));
         assert!(!Prepared::new(&[]).is_prompt_echo("a, b"));
+
+        // With a small vocabulary, only the whole prompt counts.
+        let one = Prepared::new(&[word("Swaraloka", &[])]);
+        assert!(one.is_prompt_echo("Swaraloka."));
+        assert!(!one.is_prompt_echo("Swaraloka is open."));
+    }
+
+    #[test]
+    fn finds_terms_in_languages_written_without_spaces() {
+        let v = Prepared::new(&[word("Tōkyō", &["東京"]), word("Swaraloka", &["スワラロカ"])]);
+        assert_eq!(v.apply("私は東京に行った"), "私はTōkyōに行った");
+        assert_eq!(v.apply("スワラロカで録音"), "Swaralokaで録音");
+        // Latin words still need their own boundaries.
+        assert_eq!(v.apply("tokyoite"), "tokyoite");
     }
 }

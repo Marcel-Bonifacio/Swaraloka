@@ -462,9 +462,9 @@ export function SummaryPanel({
         <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-16 text-center" role="status">
           {summaryStatus === 'waiting' ? (
             <>
-              <p className="text-headline text-ink">Waiting for the recording to finish</p>
+              <p className="text-headline text-ink">Waiting for transcription to finish</p>
               <p className="max-w-xs text-small text-muted">
-                The summary starts on its own when the recording stops.
+                The summary starts on its own when the recording stops and the transcript is done.
               </p>
             </>
           ) : (

@@ -21,7 +21,20 @@ const invoke = mock(async (command: string, args?: unknown) => {
   throw new Error(`unexpected ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
-const { parseHeardAs, modelListProvider, shouldRunSecondPass, startSecondPass } = await import('../../src/lib/tuning');
+const stored = new Map<string, string>();
+Object.defineProperty(globalThis, 'window', {
+  configurable: true,
+  value: {
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+    },
+  },
+});
+afterAll(() => Reflect.deleteProperty(globalThis, 'window'));
+
+const { parseHeardAs, modelListProvider, shouldRunSecondPass, startSecondPass, isSummaryOwed, clearSummaryOwed } =
+  await import('../../src/lib/tuning');
 
 beforeEach(() => {
   calls.length = 0;
@@ -65,4 +78,15 @@ test('starts the second pass after saving only when it applies', async () => {
   calls.length = 0;
   expect(await startSecondPass('m1', '/rec/m1')).toBe(false);
   expect(calls.some(([c]) => c === 'tuning_start_second_pass')).toBe(false);
+});
+
+test('a started second pass leaves the summary owed until the meeting page makes it', async () => {
+  stored.clear();
+  settings = { words: [], secondPass: { provider: 'whisper', model: 'large-v3-turbo' } };
+  live = { provider: 'parakeet', model: 'parakeet-tdt-0.6b-v3-int8' };
+  expect(await startSecondPass('m9', '/rec/m9')).toBe(true);
+  expect(isSummaryOwed('m9')).toBe(true);
+  expect(isSummaryOwed('m8')).toBe(false);
+  clearSummaryOwed('m9');
+  expect(isSummaryOwed('m9')).toBe(false);
 });

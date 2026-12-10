@@ -59,9 +59,45 @@ export async function startSecondPass(meetingId: string, folderPath: string | nu
       invoke<{ provider?: string; model?: string } | null>('api_get_transcript_config'),
     ]);
     if (!shouldRunSecondPass(settings.secondPass, live)) return false;
-    return await invoke<boolean>('tuning_start_second_pass', { meetingId, folderPath });
+    const started = await invoke<boolean>('tuning_start_second_pass', { meetingId, folderPath });
+    if (started) markSummaryOwed(meetingId);
+    return started;
   } catch (error) {
     console.warn('Second pass not started:', error);
     return false;
   }
+}
+
+// Meetings whose automatic summary waits for the second pass. Kept across pages, so the summary
+// is still made if the meeting page is closed while the pass runs.
+const SUMMARY_OWED_KEY = 'swaraloka.summaryAfterSecondPass';
+
+function owedIds(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage?.getItem(SUMMARY_OWED_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOwedIds(ids: string[]): void {
+  try {
+    window.localStorage?.setItem(SUMMARY_OWED_KEY, JSON.stringify(ids.slice(-20)));
+  } catch {
+    // Storage unavailable: the summary then only follows while the page stays open.
+  }
+}
+
+export function markSummaryOwed(meetingId: string): void {
+  saveOwedIds([...owedIds().filter((id) => id !== meetingId), meetingId]);
+}
+
+export function isSummaryOwed(meetingId: string): boolean {
+  return owedIds().includes(meetingId);
+}
+
+export function clearSummaryOwed(meetingId: string): void {
+  const ids = owedIds();
+  if (ids.includes(meetingId)) saveOwedIds(ids.filter((id) => id !== meetingId));
 }

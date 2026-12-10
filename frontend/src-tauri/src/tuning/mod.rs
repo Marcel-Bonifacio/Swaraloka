@@ -7,7 +7,7 @@ use log::{info, warn};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Mutex, RwLock};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 use tauri_plugin_store::StoreExt;
 
 use vocabulary::Prepared;
@@ -171,6 +171,23 @@ pub async fn tuning_second_pass_status() -> Option<String> {
         .clone()
 }
 
+/// Clears the running second pass and tells the page, however the job ends (a panic included),
+/// so a meeting page never waits for a pass that is gone.
+struct SecondPassRun<R: Runtime> {
+    app: AppHandle<R>,
+    meeting_id: String,
+}
+
+impl<R: Runtime> Drop for SecondPassRun<R> {
+    fn drop(&mut self) {
+        *SECOND_PASS_FOR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = self.app.emit(
+            "second-pass-finished",
+            serde_json::json!({ "meeting_id": self.meeting_id }),
+        );
+    }
+}
+
 /// Starts the second pass for a just-saved meeting. Returns false when it doesn't apply: no
 /// second pass chosen, no recording in the folder, or a recording or another transcript job
 /// already running. Progress and the result arrive as the usual re-transcription events.
@@ -185,6 +202,7 @@ pub async fn tuning_start_second_pass<R: Runtime>(
     };
     if crate::audio::recording_commands::is_recording().await
         || crate::audio::retranscription::is_retranscription_in_progress()
+        || crate::audio::import::is_import_in_progress()
     {
         info!("Second pass skipped: the speech model is in use");
         return Ok(false);
@@ -205,6 +223,18 @@ pub async fn tuning_start_second_pass<R: Runtime>(
         choice.provider, choice.model
     );
     tauri::async_runtime::spawn(async move {
+        let _run = SecondPassRun {
+            app: app.clone(),
+            meeting_id: meeting_id.clone(),
+        };
+        // A built-in summary of an earlier meeting may still be running; its model and the
+        // second-pass model shouldn't be loaded together.
+        let mut waited = 0;
+        while crate::summary::summary_engine::client::summary_in_progress() && waited < 1800 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            waited += 1;
+        }
+        crate::summary::summary_engine::client::release_idle_summary_model().await;
         let result = crate::audio::retranscription::start_retranscription(
             app,
             meeting_id,
@@ -214,7 +244,6 @@ pub async fn tuning_start_second_pass<R: Runtime>(
             Some(choice.provider),
         )
         .await;
-        *SECOND_PASS_FOR.lock().unwrap_or_else(|e| e.into_inner()) = None;
         match result {
             Ok(_) => info!("Second pass finished"),
             Err(e) => warn!("Second pass stopped: {e}"),

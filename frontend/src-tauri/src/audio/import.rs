@@ -975,6 +975,10 @@ pub async fn start_import_audio_command<R: Runtime>(
     if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
         return Err("Import already in progress".to_string());
     }
+    // Imports and re-transcriptions (including the automatic second pass) share the speech model.
+    if crate::audio::retranscription::is_retranscription_in_progress() {
+        return Err("Swaraloka is still finishing a transcript. Try again when it's done.".to_string());
+    }
 
     // Spawn import in background
     tauri::async_runtime::spawn(async move {
