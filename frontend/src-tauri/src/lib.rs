@@ -60,6 +60,7 @@ pub mod speakers;
 pub mod privacy;
 pub mod state;
 pub mod summary;
+pub mod tuning;
 pub mod webhooks;
 pub mod tray;
 pub mod utils;
@@ -571,6 +572,7 @@ pub fn run() {
 
             // Load the memory tier before anything picks models or limits.
             memory_tier::init(_app.handle());
+            tuning::init(_app.handle());
             memory_watchdog::start(_app.handle().clone());
 
             if memory_tier::needs_older_cpu_build() {
@@ -891,6 +893,11 @@ pub fn run() {
             openrouter::get_openrouter_models,
             memory_tier::get_memory_tier,
             memory_tier::set_memory_tier,
+            tuning::tuning_get_settings,
+            tuning::tuning_set_words,
+            tuning::tuning_set_second_pass,
+            tuning::tuning_start_second_pass,
+            tuning::tuning_second_pass_status,
             privacy::privacy_get_settings,
             privacy::privacy_preview_retention,
             privacy::privacy_set_retention,

@@ -87,6 +87,13 @@ Local speech recognition is implemented through the Whisper and Parakeet provide
 
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Use the current initialization and loading code as the source of truth rather than hardcoding storage paths or assuming runtime GPU fallback. See the [build instructions](BUILDING.md) and [GPU acceleration guide](GPU_ACCELERATION.md) for platform setup.
 
+### Vocabulary and the second pass
+
+[tuning/](../frontend/src-tauri/src/tuning/) holds the custom vocabulary and the second-pass choice (stored in `transcription-tuning.json`). Whisper gets the terms as prompt tokens (at most 200, built from the first terms that fit in 600 characters); a result that is the whole prompt, or three or more of its terms in prompt order, is dropped, because Whisper can repeat its prompt on noise. Every engine's output, live, re-transcribed or imported, is then corrected: a whole-word, case-insensitive match of a term or one of its other spellings is replaced with the term as written. A term that reads like a capitalised word (Will, May) is not re-capitalised when only its first letter differs, and in scripts written without spaces (Chinese, Japanese, Thai and similar) terms are found inside running text.
+
+The second pass reuses re-transcription: after the meeting is saved, `tuning_start_second_pass` re-transcribes its recording with the chosen model, unless it is the model used while recording, the folder has no recording, or a recording, import or re-transcription is already running. It waits for a built-in summary that is running, and imports wait for it. The meeting page holds the automatic summary until the pass ends; the meeting is remembered, so the summary is still made if the page is opened again later. `second-pass-finished` is sent however the pass ends.
+
+A re-transcription takes the speech model under the engine lifecycle lock, after checking that no recording or import has it; a recording starting at the same moment holds that lock until it is marked as recording. Starting a recording cancels any re-transcription and waits only while one holds the model (a model load or one segment, then the unload; up to a minute). A stopped pass keeps the first transcript, since the transcript is only replaced at the end, and so does a pass whose result is empty.
 ## Speaker Names
 
 Two parts work together:
@@ -120,7 +127,7 @@ The tier sets which models onboarding downloads and how much memory the built-in
 Peak memory stays near the target because the speech model and a local summary model are never loaded together:
 
 * Stopping a recording unloads the speech model before the recording flag clears.
-* A summary that runs on this computer (built-in or Ollama) waits while a recording runs. The summary status reads `waiting` until then.
+* A summary that runs on this computer (built-in or Ollama) waits while a recording or re-transcription runs. The summary status reads `waiting` until then.
 * Starting a recording releases an idle summary model.
 
 `llama-helper` sizes each summary context to the prompt and answer, up to the tier's limit, rather than reserving the full window. It reads the prompt in 512-token batches and stores its cache at 8-bit precision (q8_0), falling back to 16-bit where the GPU backend does not support it. Long transcripts are split so that each part fits the tier's context.

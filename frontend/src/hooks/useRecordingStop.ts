@@ -10,6 +10,7 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useRecordingState, RecordingStatus } from '@/contexts/RecordingStateContext';
 import { storageService } from '@/services/storageService';
 import { transcriptService } from '@/services/transcriptService';
+import { startSecondPass } from '@/lib/tuning';
 import {
   applyPinnedSummaryLanguageToMeeting,
   detectAndCacheSummaryLanguage,
@@ -295,8 +296,9 @@ export function useRecordingStop(
           // Mark meeting as saved in IndexedDB (for recovery system)
           await markMeetingAsSaved();
 
-          // Put names to voices in the background (when turned on in Settings).
-          void findSpeakersAfterRecording(meetingId);
+          // Transcribe the recording again with the second-pass model, if one is chosen. Voices are
+          // put to names afterwards (when turned on in Settings), since the pass replaces the lines.
+          await startSecondPass(meetingId, folderPath, () => findSpeakersAfterRecording(meetingId));
 
           // Clean up session storage
           sessionStorage.removeItem('last_recording_folder_path');

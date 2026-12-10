@@ -269,6 +269,11 @@ impl SummaryInProgress {
     }
 }
 
+/// True while a built-in summary is running.
+pub fn summary_in_progress() -> bool {
+    SUMMARIES_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
 impl Drop for SummaryInProgress {
     fn drop(&mut self) {
         SUMMARIES_IN_PROGRESS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);

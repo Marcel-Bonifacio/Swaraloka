@@ -22,6 +22,39 @@ static RETRANSCRIPTION_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 /// Global flag to signal cancellation
 static RETRANSCRIPTION_CANCELLED: AtomicBool = AtomicBool::new(false);
 
+/// Set from the moment a re-transcription takes the speech model until it has unloaded it.
+/// A recording only has to wait while this is set: before that, the job stops on its own.
+static ENGINE_IN_USE: AtomicBool = AtomicBool::new(false);
+
+/// Clears `ENGINE_IN_USE` when the job ends, after the model is unloaded.
+struct EngineUseEnd;
+
+impl Drop for EngineUseEnd {
+    fn drop(&mut self) {
+        ENGINE_IN_USE.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Takes the speech model for this job, unless a recording or an import has it or the job was
+/// cancelled. Checked under the engine lifecycle lock, which a starting recording holds until
+/// it is marked as recording, so the two can't both load a model.
+async fn claim_engine() -> Result<()> {
+    let _lifecycle = super::common::acquire_engine_lifecycle_lock().await;
+    if crate::audio::recording_commands::is_recording().await {
+        return Err(anyhow!("A recording started, so the transcript was left as it was"));
+    }
+    if super::import::is_import_in_progress() {
+        return Err(anyhow!("An import is using the speech model. Try again when it's done."));
+    }
+    ENGINE_IN_USE.store(true, Ordering::SeqCst);
+    // Read after the store above; stop_for_recording sets the flag, then reads ENGINE_IN_USE.
+    if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
+        ENGINE_IN_USE.store(false, Ordering::SeqCst);
+        return Err(anyhow!("Retranscription cancelled"));
+    }
+    Ok(())
+}
+
 /// RAII guard for RETRANSCRIPTION_IN_PROGRESS flag
 /// Ensures flag is cleared even if retranscription panics or returns early
 struct RetranscriptionGuard;
@@ -87,6 +120,25 @@ pub fn cancel_retranscription() {
     RETRANSCRIPTION_CANCELLED.store(true, Ordering::SeqCst);
 }
 
+/// Stops a re-transcription so a new recording can have the speech model. The meeting keeps
+/// its previous transcript. Only a job that holds the model is waited for (the model load or
+/// the segment in progress, then the unload), for up to a minute; one still decoding the
+/// audio stops before it takes the model.
+pub async fn stop_for_recording() -> std::result::Result<(), String> {
+    if !is_retranscription_in_progress() {
+        return Ok(());
+    }
+    info!("Stopping re-transcription to start a recording");
+    cancel_retranscription();
+    for _ in 0..600 {
+        if !is_retranscription_in_progress() || !ENGINE_IN_USE.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    Err("Swaraloka is still finishing a transcript. Try again in a moment.".to_string())
+}
+
 /// Start retranscription of a meeting's audio
 pub async fn start_retranscription<R: Runtime>(
     app: AppHandle<R>,
@@ -101,6 +153,9 @@ pub async fn start_retranscription<R: Runtime>(
 
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
+
+    // Declared after the guard, so it is dropped first: the model is unloaded by then.
+    let _engine_use_end = EngineUseEnd;
 
     let use_parakeet = provider.as_deref() == Some("parakeet");
     let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider).await;
@@ -298,6 +353,7 @@ async fn run_retranscription<R: Runtime>(
     }
 
     emit_progress(&app, &meeting_id, "transcribing", 25, "Loading transcription engine...");
+    claim_engine().await?;
 
     // Initialize the appropriate engine once (not per-segment)
     let whisper_engine = if !use_parakeet {
@@ -384,6 +440,7 @@ async fn run_retranscription<R: Runtime>(
                 .map_err(|e| anyhow!("Whisper transcription failed on segment {}: {}", i, e))?;
             (text, conf)
         };
+        let text = crate::tuning::apply(&text);
 
         // Skip empty transcripts
         let trimmed = text.trim();
@@ -421,6 +478,10 @@ async fn run_retranscription<R: Runtime>(
 
     // Create transcript segments with proper timestamps from VAD
     let segments = create_transcript_segments(&all_transcripts);
+    if segments.is_empty() {
+        // Keep the transcript the meeting has rather than replace it with nothing.
+        return Err(anyhow!("The new transcript came back empty, so the previous one was kept"));
+    }
 
     // Save to database
     let app_state = app

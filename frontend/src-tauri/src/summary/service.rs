@@ -40,7 +40,7 @@ struct RegisteredCancellation {
     token: CancellationToken,
 }
 
-/// Local summaries waiting for a recording to finish, by meeting and start.
+/// Local summaries waiting for a recording or re-transcription to finish, by meeting and start.
 static WAITING_FOR_RECORDING: LazyLock<Mutex<HashSet<(String, DateTime<Utc>)>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
@@ -270,8 +270,15 @@ impl SummaryService {
             .any(|(id, _)| id == meeting_id)
     }
 
+    /// A recording or a re-transcription (including the second pass) holds a speech model, and
+    /// the memory tiers assume a local summary model is never loaded next to it.
+    async fn speech_model_busy() -> bool {
+        crate::audio::recording_commands::is_recording().await
+            || crate::audio::retranscription::is_retranscription_in_progress()
+    }
+
     /// Local summary models and the speech model must not be in memory at
-    /// the same time, so a local summary waits until no recording is running.
+    /// the same time, so a local summary waits until no recording or re-transcription is running.
     /// The recording flag clears only after the speech model is unloaded.
     /// Returns false if the summary was cancelled while waiting.
     async fn wait_while_recording(
@@ -279,10 +286,10 @@ impl SummaryService {
         started_at: DateTime<Utc>,
         cancellation_token: &CancellationToken,
     ) -> bool {
-        if !crate::audio::recording_commands::is_recording().await {
+        if !Self::speech_model_busy().await {
             return true;
         }
-        info!("Summary for {} waits for the recording to finish", meeting_id);
+        info!("Summary for {} waits for transcription to finish", meeting_id);
         WAITING_FOR_RECORDING
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -293,8 +300,8 @@ impl SummaryService {
                 _ = cancellation_token.cancelled() => return false,
                 _ = tokio::time::sleep(Duration::from_secs(1)) => {}
             }
-            if !crate::audio::recording_commands::is_recording().await {
-                info!("Recording finished; starting summary for {}", meeting_id);
+            if !Self::speech_model_busy().await {
+                info!("Transcription finished; starting summary for {}", meeting_id);
                 return true;
             }
         }

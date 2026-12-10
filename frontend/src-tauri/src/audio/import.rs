@@ -595,6 +595,7 @@ async fn run_import<R: Runtime>(
                 .map_err(|e| anyhow!("Whisper transcription failed on segment {}: {}", i, e))?;
             (text, conf)
         };
+        let text = crate::tuning::apply(&text);
 
         let trimmed = text.trim();
         if !trimmed.is_empty() {
@@ -973,6 +974,10 @@ pub async fn start_import_audio_command<R: Runtime>(
     // Check if import is already in progress (guard will be acquired in start_import)
     if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
         return Err("Import already in progress".to_string());
+    }
+    // Imports and re-transcriptions (including the automatic second pass) share the speech model.
+    if crate::audio::retranscription::is_retranscription_in_progress() {
+        return Err("Swaraloka is still finishing a transcript. Try again when it's done.".to_string());
     }
 
     // Spawn import in background

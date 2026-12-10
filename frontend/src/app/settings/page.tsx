@@ -4,6 +4,7 @@ import { Captions, FileText, HardDrive, Info, Link2, Lock, Mic, Settings as Sett
 import { clsx } from 'clsx';
 import { Link, useSearchParams } from '@/lib/navigation';
 import { TranscriptSettings } from '@/components/TranscriptSettings';
+import { SecondPassSettings, VocabularySettings } from '@/components/TuningSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { NotificationPreferences, StorageLocationsSettings } from '@/components/PreferenceSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
@@ -78,6 +79,20 @@ function TranscriptionTab() {
           disabled={isRecording}
           provider={transcriptModelConfig.provider}
         />
+      </SettingsSection>
+      <SettingsSection
+        title="Vocabulary"
+        description="Names and terms from your meetings, spelled the way you write them. Transcripts use these spellings."
+        card={false}
+      >
+        <VocabularySettings />
+      </SettingsSection>
+      <SettingsSection
+        title="Second pass"
+        description="After a meeting is saved, transcribe its recording again with a slower, more accurate model. The summary waits for it. Starting a new recording stops it."
+        card={false}
+      >
+        <SecondPassSettings transcriptModelConfig={transcriptModelConfig} />
       </SettingsSection>
       <SpeakerSettings />
     </div>
