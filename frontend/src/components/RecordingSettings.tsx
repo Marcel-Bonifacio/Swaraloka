@@ -15,6 +15,8 @@ export interface RecordingPreferences {
   file_format: string;
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
+  /** Offer to record when another app starts using the microphone. */
+  detect_meetings: boolean;
 }
 
 interface RecordingSettingsProps {
@@ -32,6 +34,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     device_selection_version: [1, 1],
     preferred_mic_device: null,
     preferred_system_device: null,
+    detect_meetings: true,
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -39,6 +42,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const { isRecording } = useRecordingState();
   const { setSelectedDevices } = useConfig();
   const autoSaveId = useId();
+  const detectId = useId();
   const notificationId = useId();
 
   // Load recording preferences on mount.
@@ -101,6 +105,12 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
 
   const handleAutoSaveToggle = async (enabled: boolean) => {
     const newPreferences = { ...preferences, auto_save: enabled };
+    setPreferences(newPreferences);
+    await savePreferences(newPreferences);
+  };
+
+  const handleDetectToggle = async (enabled: boolean) => {
+    const newPreferences = { ...preferences, detect_meetings: enabled };
     setPreferences(newPreferences);
     await savePreferences(newPreferences);
   };
@@ -195,6 +205,22 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
               id={notificationId}
               checked={showRecordingNotification}
               onCheckedChange={handleNotificationToggle}
+            />
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection title="Calls">
+        <SettingsRow
+          htmlFor={detectId}
+          title="Offer to record calls"
+          description="When another app, like Zoom, Teams or a browser, starts using the microphone, ask whether to record. Swaraloka only checks which apps use the microphone, never what they hear."
+          control={
+            <Switch
+              id={detectId}
+              checked={preferences.detect_meetings ?? true}
+              onCheckedChange={handleDetectToggle}
+              disabled={saving}
             />
           }
         />

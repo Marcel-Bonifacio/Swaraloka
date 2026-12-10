@@ -45,6 +45,7 @@ pub mod config;
 pub mod database;
 pub mod export;
 pub mod folders;
+pub mod meeting_detection;
 pub mod memory_tier;
 pub mod memory_watchdog;
 pub mod notifications;
@@ -667,6 +668,9 @@ pub fn run() {
                     log::error!("Failed to initialize Parakeet engine on startup: {}", e);
                 }
             });
+
+            // Offer to record when another app starts using the microphone.
+            meeting_detection::start(_app.handle().clone());
 
             // Initialize ModelManager for summary engine (async, non-blocking)
             let app_handle_for_model_manager = _app.handle().clone();
