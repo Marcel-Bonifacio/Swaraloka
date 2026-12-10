@@ -45,13 +45,15 @@ Each template JSON file follows this schema:
 
 ## Custom Templates
 
-Users can add custom templates to the application data directory:
+Templates can be made and edited in **Settings > Summary > Templates**. Saved templates go to the application data directory:
 
 - **macOS**: `~/Library/Application Support/Swaraloka/templates/`
 - **Windows**: `%APPDATA%\Swaraloka\templates\`
-- **Linux**: `~/.config/Swaraloka/templates/`
+- **Linux**: `~/.local/share/Swaraloka/templates/`
 
-Custom templates override built-in templates with the same filename.
+JSON files can also be put there by hand. The file name (without `.json`) is the template id: ASCII letters, digits, `_` and `-` only, up to 64 characters. Files with other names are ignored.
+
+Custom templates override built-in templates with the same filename. Editing a built-in template in Settings saves such a copy; **Restore original** deletes it.
 
 ## Template Fields
 

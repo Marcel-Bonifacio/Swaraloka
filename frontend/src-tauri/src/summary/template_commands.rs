@@ -14,6 +14,34 @@ pub struct TemplateInfo {
 
     /// Brief description of the template's purpose
     pub description: String,
+
+    /// True when the template is in the user's templates folder (one they
+    /// made, or their edited copy of a built-in template).
+    pub custom: bool,
+
+    /// True when the app ships a template with this id. With `custom`, the
+    /// user's copy replaces it until they restore the original.
+    pub builtin: bool,
+}
+
+impl TemplateInfo {
+    fn new(id: String, name: String, description: String) -> Self {
+        Self {
+            custom: templates::is_custom_template(&id),
+            builtin: templates::is_builtin_template(&id),
+            id,
+            name,
+            description,
+        }
+    }
+}
+
+/// A whole template, for the template editor.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct EditableTemplate {
+    #[serde(flatten)]
+    pub info: TemplateInfo,
+    pub sections: Vec<templates::TemplateSection>,
 }
 
 /// Detailed template structure for preview/debugging
@@ -49,11 +77,7 @@ pub async fn api_list_templates<R: Runtime>(
 
     let template_infos: Vec<TemplateInfo> = templates
         .into_iter()
-        .map(|(id, name, description)| TemplateInfo {
-            id,
-            name,
-            description,
-        })
+        .map(|(id, name, description)| TemplateInfo::new(id, name, description))
         .collect();
 
     info!("Found {} available templates", template_infos.len());
@@ -121,6 +145,54 @@ pub async fn api_validate_template<R: Runtime>(
             Err(e)
         }
     }
+}
+
+/// The whole template `template_id`, for editing.
+#[tauri::command]
+pub async fn api_get_template<R: Runtime>(
+    _app: tauri::AppHandle<R>,
+    template_id: String,
+) -> Result<EditableTemplate, String> {
+    let template = templates::get_template(&template_id)?;
+    Ok(EditableTemplate {
+        info: TemplateInfo::new(template_id, template.name, template.description),
+        sections: template.sections,
+    })
+}
+
+/// Saves a template to the user's templates folder. With no `template_id` it
+/// is a new template and gets an id made from its name. Saving a built-in id
+/// stores an edited copy that replaces the built-in template.
+#[tauri::command]
+pub async fn api_save_template<R: Runtime>(
+    _app: tauri::AppHandle<R>,
+    template_id: Option<String>,
+    template: templates::Template,
+) -> Result<TemplateInfo, String> {
+    let id = match template_id {
+        Some(id) => {
+            if !templates::is_valid_template_id(&id) {
+                return Err(format!("'{}' is not a valid template id", id));
+            }
+            id
+        }
+        None => templates::new_template_id(&template.name, &templates::list_template_ids()),
+    };
+    let saved = templates::save_custom_template(&id, &template)?;
+    Ok(TemplateInfo::new(id, saved.name, saved.description))
+}
+
+/// Deletes the user's template `template_id`. For an edited built-in template
+/// this restores the original.
+#[tauri::command]
+pub async fn api_delete_template<R: Runtime>(
+    _app: tauri::AppHandle<R>,
+    template_id: String,
+) -> Result<(), String> {
+    if !templates::is_custom_template(&template_id) {
+        return Err("Only templates you made or edited can be deleted".to_string());
+    }
+    templates::delete_custom_template(&template_id)
 }
 
 #[cfg(test)]
