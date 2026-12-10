@@ -13,8 +13,11 @@
 //!
 //! Usage:
 //!   memory-bench script [--minutes 60]
-//!   memory-bench run --tier lite|standard|max --models DIR --helper PATH
+//!   memory-bench run --tier lite|standard|max|all --models DIR --helper PATH
 //!                    (--audio FILE.wav | --transcript FILE.txt) [--out DIR]
+//!   memory-bench gate --results DIR [--baseline FILE] [--tiers lite,standard,max]
+//!                     [--app-allowance-mb 300] [--tolerance-percent 10]
+//!                     [--update-baseline]
 
 #![allow(dead_code)]
 
@@ -27,6 +30,7 @@ mod acceleration;
 #[path = "../../frontend/src-tauri/src/parakeet_engine/model.rs"]
 mod parakeet_model;
 
+mod gate;
 mod memory;
 mod script;
 mod speech;
@@ -117,9 +121,11 @@ fn main() -> Result<()> {
             print!("{}", script::meeting_text(minutes * WORDS_PER_MINUTE));
             Ok(())
         }
+        Some("run") if arg(&args, "--tier").as_deref() == Some("all") => run_all(&args),
         Some("run") => run(&args),
+        Some("gate") => run_gate(&args),
         _ => Err(anyhow!(
-            "usage: memory-bench script [--minutes N] | memory-bench run --tier T --models DIR --helper PATH (--audio WAV | --transcript TXT) [--out DIR]"
+            "usage: memory-bench script [--minutes N] | memory-bench run --tier lite|standard|max|all --models DIR --helper PATH (--audio WAV | --transcript TXT) [--out DIR] | memory-bench gate --results DIR [--baseline FILE] [--tiers T,T] [--app-allowance-mb N] [--tolerance-percent P] [--update-baseline]"
         )),
     }
 }
@@ -190,5 +196,99 @@ fn run(args: &[String]) -> Result<()> {
             .unwrap_or_default()
     );
     println!("  Written to {}", json_path.display());
+    Ok(())
+}
+
+/// Runs every tier, each in a process of its own so one tier's leftover
+/// memory does not count against the next.
+fn run_all(args: &[String]) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    for tier in tiers::TIERS {
+        let tier_args: Vec<String> = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if i > 0 && args[i - 1] == "--tier" {
+                    tier.name.to_string()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        let status = std::process::Command::new(&exe).args(&tier_args).status()?;
+        if !status.success() {
+            return Err(anyhow!("the {} tier failed", tier.name));
+        }
+    }
+    Ok(())
+}
+
+/// Today's date as YYYY-MM-DD (UTC), for the baseline.
+fn today() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0) as i64;
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn run_gate(args: &[String]) -> Result<()> {
+    let results_dir = PathBuf::from(arg(args, "--results").context("--results is required")?);
+    let baseline_path = PathBuf::from(
+        arg(args, "--baseline").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/baseline.json").into()),
+    );
+    let tier_list = arg(args, "--tiers").unwrap_or_else(|| "lite,standard,max".into());
+    let tier_names: Vec<&str> = tier_list.split(',').map(str::trim).collect();
+    for name in &tier_names {
+        tiers::by_name(name).ok_or_else(|| anyhow!("unknown tier {name}"))?;
+    }
+    let options = gate::Options {
+        app_allowance_mb: arg(args, "--app-allowance-mb")
+            .map(|v| v.parse())
+            .transpose()?
+            .unwrap_or(gate::DEFAULT_APP_ALLOWANCE_MB),
+        tolerance_percent: arg(args, "--tolerance-percent")
+            .map(|v| v.parse())
+            .transpose()?
+            .unwrap_or(gate::DEFAULT_TOLERANCE_PERCENT),
+    };
+    let results = gate::read_results(&results_dir, &tier_names)?;
+
+    if args.iter().any(|a| a == "--update-baseline") {
+        let baseline = gate::baseline_from(&results, today())?;
+        std::fs::write(&baseline_path, serde_json::to_string_pretty(&baseline)? + "\n")?;
+        println!("Baseline written to {}", baseline_path.display());
+        return Ok(());
+    }
+
+    let baseline: Option<gate::Baseline> = match std::fs::read_to_string(&baseline_path) {
+        Ok(text) => Some(serde_json::from_str(&text).with_context(|| format!("could not read {}", baseline_path.display()))?),
+        Err(_) => {
+            println!("No baseline at {}; checking the targets only.", baseline_path.display());
+            None
+        }
+    };
+    let (checks, note) = gate::evaluate(&results, baseline.as_ref(), &options);
+    for check in &checks {
+        println!("{}  {:<8} {}", if check.passed { "pass" } else { "FAIL" }, check.tier, check.what);
+    }
+    if let Some(note) = note {
+        println!("{note}");
+    }
+    let failed = checks.iter().filter(|c| !c.passed).count();
+    if failed > 0 {
+        return Err(anyhow!("{failed} of {} memory checks failed", checks.len()));
+    }
+    println!("All {} memory checks passed.", checks.len());
     Ok(())
 }
