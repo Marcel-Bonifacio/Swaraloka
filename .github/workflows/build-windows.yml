@@ -702,6 +702,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # OpenSSL (for meeting encryption) is built from source and needs a full Perl.
+          OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
         with:
           projectPath: frontend
           args: --target x86_64-pc-windows-msvc --features vulkan ${{ steps.build-profile.outputs.args }} ${{ steps.windows-portability.outputs.args }}

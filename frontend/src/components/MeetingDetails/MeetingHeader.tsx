@@ -283,7 +283,7 @@ export function MeetingHeader({
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title={`Delete “${shownTitle}”?`}
-        description="The transcript and summary will be deleted. The recording folder stays on this computer. You can't undo this."
+        description="The transcript, summary, notes and recording will be deleted from this computer. You can't undo this."
         confirmLabel="Delete"
         tone="danger"
         busy={deleting}

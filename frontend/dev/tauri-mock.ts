@@ -224,6 +224,47 @@ export function installTauriMock(): void {
     { id: 'action-4', meeting_id: 'mock-2', meeting_title: 'Design review: onboarding flow', meeting_date: hoursAgo(3), text: 'Move the design review to Tuesday', owner: null, due: 'Tuesday', done: false, source: 'summary' },
   ];
   let meetingCounter = meetings.length;
+
+  // Privacy: retention, encryption and a small activity log (hashes are placeholders).
+  const privacy = {
+    deleteMeetingsAfterDays: null as number | null,
+    deleteAudioAfterDays: null as number | null,
+    encryptMeetings: false,
+  };
+  const audioDeleted = new Set<string>();
+  type MockActivity = { id: number; ts: string; actor: string; action: string; objectId: string | null; details: Args };
+  const activity: MockActivity[] = [];
+  const logActivity = (actor: string, action: string, objectId: string | null, details: Args, ageMs = 0) => {
+    activity.push({ id: activity.length + 1, ts: new Date(Date.now() - ageMs).toISOString(), actor, action, objectId, details });
+  };
+  logActivity('you', 'model.downloaded', null, { kind: 'parakeet', model: 'parakeet-tdt-0.6b-v3-int8' }, 30 * DAY);
+  logActivity('you', 'provider.changed', null, { use: 'summaries', provider: 'builtin-ai', model: 'qwen3.5:2b' }, 30 * DAY);
+  logActivity('you', 'summary.requested', 'mock-5', { provider: 'builtin-ai', model: 'qwen3.5:2b' }, 20 * DAY);
+  logActivity('you', 'key.saved', null, { use: 'summaries', provider: 'openai' }, 2 * DAY);
+  logActivity('you', 'summary.requested', 'mock-3', { provider: 'openai', model: 'gpt-5-mini' }, 1 * DAY);
+  const ageDays = (m: MockMeeting) => (Date.now() - new Date(m.created_at).getTime()) / DAY;
+  const retentionSweep = (a: Args, apply: boolean) => {
+    const meetingsDays = (a.deleteMeetingsAfterDays as number | null) ?? null;
+    const audioDays = (a.deleteAudioAfterDays as number | null) ?? null;
+    let deletedMeetings = 0;
+    let recordings = 0;
+    for (const m of [...meetings]) {
+      if (meetingsDays !== null && ageDays(m) > meetingsDays) {
+        deletedMeetings += 1;
+        if (apply) {
+          meetings.splice(meetings.indexOf(m), 1);
+          logActivity('app', 'meeting.deleted', m.id, { reason: 'kept long enough', meetingDate: m.created_at, filesRemoved: 3 });
+        }
+      } else if (audioDays !== null && ageDays(m) > audioDays && !audioDeleted.has(m.id)) {
+        recordings += 1;
+        if (apply) {
+          audioDeleted.add(m.id);
+          logActivity('app', 'recording.deleted', m.id, { reason: 'kept long enough', filesRemoved: 1 });
+        }
+      }
+    }
+    return { meetings: deletedMeetings, recordings };
+  };
   const findMeeting = (id: string) => meetings.find((m) => m.id === id);
 
   // Speakers: synthetic people, and the first meeting already has names and unnamed voices.
@@ -735,7 +776,8 @@ export function installTauriMock(): void {
     api_delete_meeting: ({ meetingId }) => {
       const index = meetings.findIndex((m) => m.id === meetingId);
       if (index === -1) throw 'Meeting not found';
-      meetings.splice(index, 1);
+      const [gone] = meetings.splice(index, 1);
+      logActivity('you', 'meeting.deleted', gone.id, { reason: 'deleted', meetingDate: gone.created_at, filesRemoved: 3 });
       return { status: 'success', message: 'Meeting deleted' };
     },
     api_save_transcript: ({ meetingTitle, transcripts }) => {
@@ -1234,6 +1276,36 @@ export function installTauriMock(): void {
       return { meeting_id: meetingId, message: 'Retranscription started' };
     },
     cancel_retranscription_command: () => null,
+
+    privacy_get_settings: () => ({
+      preferences: privacy,
+      encryption: { available: true, encrypted: false, error: null, changed: null },
+    }),
+    privacy_preview_retention: (a) => retentionSweep(a, false),
+    privacy_set_retention: (a) => {
+      privacy.deleteMeetingsAfterDays = (a.deleteMeetingsAfterDays as number | null) ?? null;
+      privacy.deleteAudioAfterDays = (a.deleteAudioAfterDays as number | null) ?? null;
+      logActivity('you', 'retention.changed', null, { meetingsDays: privacy.deleteMeetingsAfterDays, recordingsDays: privacy.deleteAudioAfterDays });
+      return retentionSweep(a, true);
+    },
+    privacy_set_encryption: ({ on }) => {
+      privacy.encryptMeetings = Boolean(on);
+      return null;
+    },
+    privacy_restart: () => {
+      throw 'Restarting is only possible in the desktop app.';
+    },
+    privacy_list_activity: ({ limit, before }) =>
+      [...activity]
+        .reverse()
+        .filter((e) => before == null || e.id < (before as number))
+        .slice(0, (limit as number) ?? 100)
+        .map((e) => ({ ...e, prevHash: '', hash: '' })),
+    privacy_check_activity: () => ({ entries: activity.length, intact: true, firstBroken: null }),
+    privacy_export_activity: () => {
+      logActivity('you', 'activity.exported', null, { entries: activity.length });
+      return 'swaraloka-activity.json';
+    },
 
     // Audio level monitoring (synthetic levels are not generated)
     start_audio_level_monitoring: () => null,

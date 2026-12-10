@@ -463,6 +463,14 @@ pub async fn whisper_download_model(
                 ) {
                     log::error!("Failed to emit download complete event: {}", e);
                 }
+                crate::privacy::note(
+                    &app_handle,
+                    crate::privacy::activity::Actor::You,
+                    "model.downloaded",
+                    None,
+                    serde_json::json!({ "kind": "whisper", "model": model_name }),
+                )
+                .await;
                 Ok(())
             }
             Err(e) if is_download_cancelled(&e) => {
