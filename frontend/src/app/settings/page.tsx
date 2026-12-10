@@ -10,6 +10,7 @@ import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { MemorySettings } from '@/components/MemorySettings';
 import { LanguageSelection } from '@/components/LanguageSelection';
+import { SpeakerSettings } from '@/components/SpeakerSettings';
 import { About } from '@/components/About';
 import { SettingsSection } from '@/components/molecules/settings-section';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -62,6 +63,7 @@ function TranscriptionTab() {
           provider={transcriptModelConfig.provider}
         />
       </SettingsSection>
+      <SpeakerSettings />
     </div>
   );
 }

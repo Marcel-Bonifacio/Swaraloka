@@ -74,9 +74,15 @@ impl MeetingsRepository {
 
         if let Some(meeting) = meeting {
             // Get all transcripts for this meeting
-            let transcripts =
-                sqlx::query_as::<_, Transcript>("SELECT * FROM transcripts WHERE meeting_id = ?")
-                    .bind(meeting_id)
+            // Microphone lines without a person show your name.
+            let transcripts = sqlx::query_as::<_, Transcript>(
+                "SELECT t.*, p.name AS speaker_name FROM transcripts t
+                 LEFT JOIN people p
+                   ON p.id = COALESCE(t.speaker_id, CASE WHEN t.speaker = 'mic' THEN 'me' END)
+                 WHERE t.meeting_id = ?
+                 ORDER BY t.audio_start_time ASC",
+            )
+            .bind(meeting_id)
                     .fetch_all(&mut *transaction)
                     .await?;
 
@@ -92,6 +98,13 @@ impl MeetingsRepository {
                     audio_start_time: t.audio_start_time,
                     audio_end_time: t.audio_end_time,
                     duration: t.duration,
+                    speaker_name: crate::speakers::names::speaker_label(
+                        t.speaker_name.as_deref(),
+                        t.speaker_group,
+                        t.speaker.as_deref(),
+                    ),
+                    speaker_id: t.speaker_id,
+                    speaker_group: t.speaker_group,
                 })
                 .collect::<Vec<_>>();
 
@@ -150,10 +163,13 @@ impl MeetingsRepository {
         .await?;
 
         // Get paginated transcripts ordered by audio_start_time
+        // Microphone lines without a person show your name.
         let transcripts = sqlx::query_as::<_, Transcript>(
-            "SELECT * FROM transcripts
-             WHERE meeting_id = ?
-             ORDER BY audio_start_time ASC
+            "SELECT t.*, p.name AS speaker_name FROM transcripts t
+             LEFT JOIN people p
+               ON p.id = COALESCE(t.speaker_id, CASE WHEN t.speaker = 'mic' THEN 'me' END)
+             WHERE t.meeting_id = ?
+             ORDER BY t.audio_start_time ASC
              LIMIT ? OFFSET ?"
         )
         .bind(meeting_id)

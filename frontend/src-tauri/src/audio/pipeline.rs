@@ -862,6 +862,7 @@ impl AudioCapture {
             timestamp,
             chunk_id,
             device_type: self.device_type.clone(),
+            speaker: None,
         };
 
         // NOTE: Raw audio is NOT sent to recording saver to prevent echo
@@ -988,6 +989,9 @@ pub struct AudioPipeline {
     mixer: ProfessionalAudioMixer,
     // Recording sender for pre-mixed audio
     recording_sender_for_mixed: Option<mpsc::UnboundedSender<AudioChunk>>,
+    /// Which side each line came from; only when both the microphone and the computer's
+    /// sound are recorded. With a microphone alone, everyone in the room speaks into it.
+    source_meter: Option<super::speaker_source::SourceMeter>,
 }
 
 impl AudioPipeline {
@@ -1008,6 +1012,10 @@ impl AudioPipeline {
               mic_device_name, mic_device_kind, mic_device_kind.buffer_timeout());
         info!("   System: '{}' ({:?}) - Buffer: {:?}",
               system_device_name, system_device_kind, system_device_kind.buffer_timeout());
+
+        // `RecordingManager` passes these names when a side isn't recorded.
+        let both_sides =
+            mic_device_name != "No Microphone" && system_device_name != "No System Audio";
 
         // Device kind information can be used for adaptive buffering in the future
         // For now, we log it for monitoring and potential optimization
@@ -1063,6 +1071,7 @@ impl AudioPipeline {
             ring_buffer,
             mixer,
             recording_sender_for_mixed: None,  // Will be set by manager
+            source_meter: both_sides.then(super::speaker_source::SourceMeter::default),
         })
     }
 
@@ -1137,28 +1146,17 @@ impl AudioPipeline {
         // Previous 2x gain was causing excessive limiting/distortion
         let mixed_with_gain = mixed_clean;
 
+        // Note how loud each side was, on the speech detector's timeline, so each line can be
+        // marked as yours or the other people's.
+        if let Some(meter) = self.source_meter.as_mut() {
+            meter.record(mic_window, sys_window, self.sample_rate);
+        }
+
         // STEP 3: Send mixed audio for transcription (VAD + Whisper)
         match self.vad_processor.process_audio(&mixed_with_gain) {
             Ok(speech_segments) => {
                 for segment in speech_segments {
-                    let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
-                    if segment.samples.len() >= 800 {
-                        self.log_stats.record_segment(duration_ms);
-                        let transcription_chunk = AudioChunk {
-                            data: segment.samples,
-                            sample_rate: 16000,
-                            timestamp: segment.start_timestamp_ms / 1000.0,
-                            chunk_id: self.chunk_id_counter,
-                            device_type: DeviceType::Microphone,
-                        };
-                        if self.transcription_sender.send(transcription_chunk).is_err() {
-                            self.log_stats.send_failures += 1;
-                        } else {
-                            self.chunk_id_counter += 1;
-                        }
-                    } else {
-                        self.log_stats.short += 1;
-                    }
+                    self.send_segment(segment);
                 }
             }
             Err(error) => self.log_stats.record_vad_failure(VadOperation::Process, &error),
@@ -1172,8 +1170,36 @@ impl AudioPipeline {
                 timestamp,
                 chunk_id: self.chunk_id_counter,
                 device_type: DeviceType::Microphone,  // Mixed audio
+                speaker: None,
             };
             let _ = sender.send(recording_chunk);
+        }
+    }
+
+    /// Sends one speech segment to transcription, with the side of the call it came from.
+    fn send_segment(&mut self, segment: super::vad::SpeechSegment) {
+        let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
+        if segment.samples.len() < 800 {
+            self.log_stats.short += 1;
+            return;
+        }
+        self.log_stats.record_segment(duration_ms);
+        let speaker = self
+            .source_meter
+            .as_ref()
+            .and_then(|meter| meter.source(segment.start_timestamp_ms, segment.end_timestamp_ms));
+        let transcription_chunk = AudioChunk {
+            data: segment.samples,
+            sample_rate: 16000,
+            timestamp: segment.start_timestamp_ms / 1000.0,
+            chunk_id: self.chunk_id_counter,
+            device_type: DeviceType::Microphone,
+            speaker,
+        };
+        if self.transcription_sender.send(transcription_chunk).is_err() {
+            self.log_stats.send_failures += 1;
+        } else {
+            self.chunk_id_counter += 1;
         }
     }
 
@@ -1183,24 +1209,7 @@ impl AudioPipeline {
         match self.vad_processor.flush() {
             Ok(final_segments) => {
                 for segment in final_segments {
-                    let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
-                    if segment.samples.len() >= 800 {
-                        self.log_stats.record_segment(duration_ms);
-                        let transcription_chunk = AudioChunk {
-                            data: segment.samples,
-                            sample_rate: 16000,
-                            timestamp: segment.start_timestamp_ms / 1000.0,
-                            chunk_id: self.chunk_id_counter,
-                            device_type: DeviceType::Microphone,
-                        };
-                        if self.transcription_sender.send(transcription_chunk).is_err() {
-                            self.log_stats.send_failures += 1;
-                        } else {
-                            self.chunk_id_counter += 1;
-                        }
-                    } else {
-                        self.log_stats.short += 1;
-                    }
+                    self.send_segment(segment);
                 }
             }
             Err(error) => self.log_stats.record_vad_failure(VadOperation::Flush, &error),
@@ -1326,6 +1335,7 @@ impl AudioPipelineManager {
                 timestamp: 0.0,
                 chunk_id: u64::MAX, // Special ID to indicate flush
                 device_type: super::recording_state::DeviceType::Microphone,
+                speaker: None,
             };
 
             if let Err(e) = sender.send(flush_chunk) {
@@ -1346,6 +1356,7 @@ impl AudioPipelineManager {
                         timestamp: 0.0,
                         chunk_id: u64::MAX - (i as u64),
                         device_type: super::recording_state::DeviceType::Microphone,
+                        speaker: None,
                     };
                     let _ = sender.send(additional_flush);
                 }

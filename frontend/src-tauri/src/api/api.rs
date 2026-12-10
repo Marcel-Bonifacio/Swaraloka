@@ -115,6 +115,15 @@ pub struct MeetingTranscript {
     pub audio_end_time: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
+    /// Who said the line: a name, "Speaker 2", "Me" or "Others". Missing when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaker_name: Option<String>,
+    /// The person the line is given to, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<String>,
+    /// The unnamed voice the line belongs to, numbered within the meeting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaker_group: Option<i64>,
 }
 
 /// Meeting metadata without transcripts (for pagination)
@@ -166,6 +175,9 @@ pub struct TranscriptSegment {
     pub audio_end_time: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
+    /// "mic" (you) or "system" (the other people), for live recordings with both sides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
 }
 
 fn reqwest_error_class(error: &reqwest::Error) -> &'static str {
@@ -665,6 +677,13 @@ pub async fn api_get_meeting_transcripts<R: Runtime>(
                     audio_start_time: t.audio_start_time,
                     audio_end_time: t.audio_end_time,
                     duration: t.duration,
+                    speaker_name: crate::speakers::names::speaker_label(
+                        t.speaker_name.as_deref(),
+                        t.speaker_group,
+                        t.speaker.as_deref(),
+                    ),
+                    speaker_id: t.speaker_id,
+                    speaker_group: t.speaker_group,
                 })
                 .collect::<Vec<_>>();
 

@@ -8,6 +8,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Chip } from '@/components/ui/chip';
 import { TranscriptSegmentData } from '@/types';
 import { ConfidenceIndicator } from './ConfidenceIndicator';
+import { startsTurn } from '@/lib/speakers';
 
 export interface VirtualizedTranscriptViewProps {
   /** Transcript segments to display */
@@ -40,6 +41,11 @@ export interface VirtualizedTranscriptViewProps {
   size?: 'md' | 'lg';
   /** Padding classes for the scroll area (default 'px-4 py-3'). */
   contentClassName?: string;
+  /**
+   * Renders the speaker's name where a new speaker starts, e.g. as a button to change it.
+   * Without it, the name is plain text.
+   */
+  renderSpeaker?: (segment: TranscriptSegmentData) => React.ReactNode;
 
   // Pagination props (infinite scroll)
   hasMore?: boolean;
@@ -115,6 +121,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
   isStreaming,
   showConfidence,
   size,
+  speaker,
 }: {
   id: string;
   timestamp: number;
@@ -123,6 +130,8 @@ const TranscriptSegment = memo(function TranscriptSegment({
   isStreaming: boolean;
   showConfidence: boolean;
   size: 'md' | 'lg';
+  /** Shown above the text when this line starts a new speaker's turn. */
+  speaker?: React.ReactNode;
 }) {
   const cleaned = cleanStopWords(text);
   const isSilence = !cleaned && text.trim() === '';
@@ -138,12 +147,15 @@ const TranscriptSegment = memo(function TranscriptSegment({
           <ConfidenceIndicator confidence={confidence} showIndicator={showConfidence} />
         )}
       </div>
-      <p
-        data-streaming={isStreaming || undefined}
-        className={`min-w-0 flex-1 ${TEXT_SIZE[size]} ${isSilence ? 'text-muted' : 'text-ink'}`}
-      >
-        {displayText}
-      </p>
+      <div className="min-w-0 flex-1">
+        {speaker ? <div className="mb-0.5 text-small font-semibold text-ink">{speaker}</div> : null}
+        <p
+          data-streaming={isStreaming || undefined}
+          className={`${TEXT_SIZE[size]} ${isSilence ? 'text-muted' : 'text-ink'}`}
+        >
+          {displayText}
+        </p>
+      </div>
     </div>
   );
 });
@@ -161,6 +173,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   emptyState,
   size = 'md',
   contentClassName = 'px-4 py-3',
+  renderSpeaker,
   hasMore = false,
   isLoadingMore = false,
   totalCount = 0,
@@ -248,17 +261,21 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   const showListening = !isStopping && isRecording && !isPaused && !isProcessing && segments.length > 0;
   const showJumpToLatest = !disableAutoScroll && isRecording && !autoScroll && segments.length > 0;
 
-  const renderSegment = (segment: TranscriptSegmentData) => (
-    <TranscriptSegment
-      id={segment.id}
-      timestamp={segment.timestamp}
-      text={getDisplayText(segment)}
-      confidence={segment.confidence}
-      isStreaming={streamingSegmentId === segment.id}
-      showConfidence={showConfidence}
-      size={size}
-    />
-  );
+  const renderSegment = (segment: TranscriptSegmentData, index: number) => {
+    const showSpeaker = startsTurn(segments[index - 1]?.speaker, segment.speaker, index === 0);
+    return (
+      <TranscriptSegment
+        id={segment.id}
+        timestamp={segment.timestamp}
+        text={getDisplayText(segment)}
+        confidence={segment.confidence}
+        isStreaming={streamingSegmentId === segment.id}
+        showConfidence={showConfidence}
+        size={size}
+        speaker={showSpeaker ? (renderSpeaker ? renderSpeaker(segment) : segment.speaker) : undefined}
+      />
+    );
+  };
 
   return (
     <div className="relative h-full min-h-0">
@@ -293,15 +310,15 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
                 >
-                  {renderSegment(segment)}
+                  {renderSegment(segment, virtualRow.index)}
                 </div>
               );
             })}
           </div>
         ) : (
           <div>
-            {segments.map((segment) => (
-              <div key={segment.id}>{renderSegment(segment)}</div>
+            {segments.map((segment, index) => (
+              <div key={segment.id}>{renderSegment(segment, index)}</div>
             ))}
           </div>
         )}

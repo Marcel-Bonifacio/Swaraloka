@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useMemo } from 'react';
+import { liveSpeakerName } from '@/lib/speakers';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { RecordingControls } from '@/components/RecordingControls';
@@ -256,6 +257,7 @@ export default function Home() {
         endTime: t.audio_end_time,
         text: t.text,
         confidence: t.confidence,
+        speaker: liveSpeakerName(t.speaker),
       })),
     [transcripts],
   );

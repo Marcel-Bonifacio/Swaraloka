@@ -22,6 +22,7 @@ The name comes from Sanskrit: *swara* (voice, tone) and *loka* (world, place).
 
 - **Records both sides of a call.** Microphone and system audio are captured together, so Zoom, Teams, Meet and other apps work without a bot joining the call. You can pause and resume.
 - **Transcribes on your computer.** Choose [Whisper](https://github.com/ggerganov/whisper.cpp) or [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). The transcript appears while you record. Pick the spoken language, or let the model detect it.
+- **Puts names to voices.** While you record, lines are marked as yours or the other side's. After the meeting, Swaraloka tells the other voices apart, and once you name someone it recognises them in later meetings. This uses a 26.5 MB voice model you download in Settings, and runs on your computer.
 - **Summarizes with the model you pick.** A built-in local model, [Ollama](https://ollama.com) on your own machine, or a cloud provider with your own key: OpenAI, Anthropic, Groq, OpenRouter, or any OpenAI-compatible endpoint.
 - **Uses templates.** Templates cover a standard meeting, a daily standup, a project sync, a retrospective, a sales or client call, and a therapy session. You can edit a summary after it is written.
 - **Imports recordings.** Transcribe an existing MP4, M4A, WAV, MP3, FLAC, OGG, AAC, MKV, WebM or WMA file, or re-transcribe a meeting with another model or language.
@@ -125,6 +126,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Use synthetic or redacted examples in is
 
 ## Credits and licence
 
-Swaraloka is based on [Meetily](https://github.com/Zackriya-Solutions/meetily) by Zackriya Solutions and its contributors. Meetily credits code borrowed from [whisper.cpp](https://github.com/ggerganov/whisper.cpp), [Screenpipe](https://github.com/mediar-ai/screenpipe) and [transcribe-rs](https://crates.io/crates/transcribe-rs), NVIDIA for the Parakeet model, and [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) for its ONNX conversion. The wordmark is set in [Inter](https://rsms.me/inter/) (SIL Open Font License).
+Swaraloka is based on [Meetily](https://github.com/Zackriya-Solutions/meetily) by Zackriya Solutions and its contributors. Meetily credits code borrowed from [whisper.cpp](https://github.com/ggerganov/whisper.cpp), [Screenpipe](https://github.com/mediar-ai/screenpipe) and [transcribe-rs](https://crates.io/crates/transcribe-rs), NVIDIA for the Parakeet model, and [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) for its ONNX conversion. Speaker recognition uses the [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34 model trained on VoxCeleb ([Apache License 2.0](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34)), downloaded only when you ask for it. The wordmark is set in [Inter](https://rsms.me/inter/) (SIL Open Font License).
 
 Swaraloka is released under the [MIT licence](LICENSE.md). It is not affiliated with or endorsed by Zackriya Solutions; see [NOTICE.md](NOTICE.md).

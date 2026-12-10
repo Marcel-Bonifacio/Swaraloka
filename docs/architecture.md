@@ -77,6 +77,17 @@ Local speech recognition is implemented through the Whisper and Parakeet provide
 
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Use the current initialization and loading code as the source of truth rather than hardcoding storage paths or assuming runtime GPU fallback. See the [build instructions](BUILDING.md) and [GPU acceleration guide](GPU_ACCELERATION.md) for platform setup.
 
+## Speaker Names
+
+Two parts work together:
+
+- **Which side of the call.** While recording both a microphone and system audio, the pipeline measures each side's energy in every mixed window ([speaker_source.rs](../frontend/src-tauri/src/audio/speaker_source.rs)). A speech segment counts as the other side when system audio carries at least 35% of its energy. The result travels with the chunk to the transcript as `speaker` (`mic` or `system`) and is stored on the line. Recordings with one input, and imports, leave it empty.
+- **Whose voice.** After a meeting, [speakers/](../frontend/src-tauri/src/speakers/) decodes the saved audio, computes a 256-number voice print for every line of at least one second with the WeSpeaker ResNet34 model (ONNX, run on the CPU), and groups lines whose prints are similar (average-linkage clustering). Microphone lines are left out. A group close enough to a named person's stored voice gets that person; the rest become "Speaker 1", "Speaker 2" and so on.
+
+Names live in the `people` table. The user is the row with id `me`, shown as "Me" until they rename it. Naming a group or a line stores the person on those lines (`speaker_id`) and averages their voice prints into the person's voice, so later meetings recognise them. Automatic matches don't change a person's stored voice. Re-transcribing a meeting replaces its lines; each new line takes the side of the call and person of the old line it overlaps most, while unnamed groups have to be found again.
+
+The model (26.5 MB) is downloaded from a pinned Hugging Face revision only when the user asks, and its size and SHA-256 are checked before it is used.
+
 ## Memory Tiers
 
 [memory_tier.rs](../frontend/src-tauri/src/memory_tier.rs) picks a tier from total RAM on first run: under 12 GB is **Lite**, under 22 GB is **Standard**, and anything larger is **Max**. The user can choose a tier under Settings > General; the choice is saved in `memory_tier.json` through the store plugin.
