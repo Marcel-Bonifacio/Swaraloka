@@ -55,6 +55,11 @@ export interface MeetingHeaderProps {
   onCopySummary: () => void;
   onOpenMeetingFolder: () => Promise<void>;
   onRefetchTranscripts?: () => Promise<void>;
+  /** Places to send the meeting to (connected Google and Microsoft accounts). */
+  sendTargets?: { id: string; label: string }[];
+  /** The target being sent to, if any. */
+  sendingTo?: string | null;
+  onSendTo?: (id: string) => void;
 }
 
 /**
@@ -74,6 +79,9 @@ export function MeetingHeader({
   onCopySummary,
   onOpenMeetingFolder,
   onRefetchTranscripts,
+  sendTargets = [],
+  sendingTo = null,
+  onSendTo,
 }: MeetingHeaderProps) {
   const router = useRouter();
   const platform = usePlatform();
@@ -170,6 +178,13 @@ export function MeetingHeader({
             <MenuItem onSelect={onCopySummary} disabled={!canCopySummary}>
               Copy summary
             </MenuItem>
+            {sendTargets.length > 0 && <MenuSeparator />}
+            {sendTargets.map((target) => (
+              <MenuItem key={target.id} onSelect={() => onSendTo?.(target.id)} disabled={sendingTo !== null}>
+                {sendingTo === target.id ? `Sending to ${target.label}…` : `Send to ${target.label}`}
+              </MenuItem>
+            ))}
+            {sendTargets.length > 0 && <MenuSeparator />}
             <MenuItem onSelect={() => void onOpenMeetingFolder()}>{folderLabel}</MenuItem>
             {canRetranscribe && <MenuItem onSelect={() => setShowRetranscribe(true)}>Re-transcribe…</MenuItem>}
             <MenuSeparator />

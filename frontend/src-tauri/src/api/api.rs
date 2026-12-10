@@ -7,7 +7,7 @@ use crate::{
     database::{
         models::{DateTimeUtc, MeetingModel},
         repositories::{
-            meeting::MeetingsRepository, setting::SettingsRepository,
+            folder::FolderRepository, meeting::MeetingsRepository, setting::SettingsRepository,
             transcript::TranscriptsRepository,
         },
     },
@@ -28,6 +28,12 @@ pub struct Meeting {
     pub title: String,
     /// Creation time (RFC 3339), used by the UI to group meetings by day.
     pub created_at: DateTimeUtc,
+    /// The folder the meeting is in; None at the top level.
+    #[serde(default)]
+    pub folder_id: Option<String>,
+    /// Recording length in seconds, from the transcript; None when unknown.
+    #[serde(default)]
+    pub duration_seconds: Option<f64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -195,8 +201,7 @@ pub async fn api_get_meetings<R: Runtime>(
         auth_token.is_some()
     );
     let pool = state.db_manager.pool();
-    let meetings: Result<Vec<MeetingModel>, sqlx::Error> =
-        MeetingsRepository::get_meetings(pool).await;
+    let meetings = FolderRepository::list_meetings(pool).await;
 
     match meetings {
         Ok(meeting_models) => {
@@ -208,6 +213,8 @@ pub async fn api_get_meetings<R: Runtime>(
                     id: m.id,
                     title: m.title,
                     created_at: m.created_at,
+                    folder_id: m.folder_id,
+                    duration_seconds: m.duration.filter(|d| d.is_finite() && *d > 0.0),
                 })
                 .collect();
             Ok(result)

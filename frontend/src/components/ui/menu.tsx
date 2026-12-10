@@ -52,7 +52,8 @@ const MenuContext = createContext<MenuContextValue | null>(null);
 
 type InitialFocus = 'menu' | 'first' | 'last';
 
-const ITEM_SELECTOR = '[role="menuitem"]:not([disabled])';
+// Plain items and checkable ones (menuitemradio, menuitemcheckbox).
+const ITEM_SELECTOR = '[role^="menuitem"]:not([disabled])';
 
 function menuItems(root: HTMLElement | null): HTMLElement[] {
   return root ? Array.from(root.querySelectorAll<HTMLElement>(ITEM_SELECTOR)) : [];

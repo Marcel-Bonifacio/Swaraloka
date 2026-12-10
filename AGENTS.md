@@ -9,7 +9,7 @@ These instructions apply to AI coding agents working in this repository.
 - Local transcription uses Whisper or Parakeet. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
 - There is no separate server process; do not add one.
-- Swaraloka has no telemetry, no analytics, no vendor account and no auto-updater. Do not add code that contacts a server the user did not configure or start (model downloads the user starts and AI providers the user configures are the only network use).
+- Swaraloka has no telemetry, no analytics, no vendor account and no auto-updater. Do not add code that contacts a server the user did not configure or start (model downloads the user starts, AI providers the user configures and Google or Microsoft accounts the user connects in Settings > Accounts are the only network use).
 
 See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and [model management](docs/architecture.md#transcription-and-model-management).
 
