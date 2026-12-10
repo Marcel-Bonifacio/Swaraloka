@@ -3,7 +3,8 @@
 //! A tier is picked from the machine's total RAM unless the user chooses one in
 //! Settings. It decides which speech and summary models Swaraloka recommends,
 //! and how much memory the built-in summary model may use (context window,
-//! answer length, threads and how long the model stays loaded).
+//! answer length, threads and how long the model stays loaded), and how long
+//! an unused speech model stays loaded.
 //!
 //! Peak memory stays near the tier's ceiling because the two heavy phases never
 //! overlap: the speech model is unloaded when a recording stops, and a local
@@ -49,6 +50,9 @@ pub struct TierProfile {
     /// Release the summary model as soon as a summary finishes instead of
     /// keeping it loaded for the next one.
     pub release_summary_model_after_use: bool,
+    /// Seconds the speech model may stay loaded with nothing using it before
+    /// it is unloaded (see `speech_idle`).
+    pub speech_model_idle_secs: u64,
 }
 
 const LITE: TierProfile = TierProfile {
@@ -61,6 +65,7 @@ const LITE: TierProfile = TierProfile {
     summary_max_output_tokens: 2_048,
     summary_max_threads: Some(4),
     release_summary_model_after_use: true,
+    speech_model_idle_secs: 120,
 };
 
 const STANDARD: TierProfile = TierProfile {
@@ -73,6 +78,7 @@ const STANDARD: TierProfile = TierProfile {
     summary_max_output_tokens: 2_048,
     summary_max_threads: None,
     release_summary_model_after_use: false,
+    speech_model_idle_secs: 300,
 };
 
 const MAX: TierProfile = TierProfile {
@@ -85,6 +91,7 @@ const MAX: TierProfile = TierProfile {
     summary_max_output_tokens: 4_096,
     summary_max_threads: None,
     release_summary_model_after_use: false,
+    speech_model_idle_secs: 600,
 };
 
 /// Parakeet needs AVX2 on x86 CPUs; older CPUs get Whisper small instead.
