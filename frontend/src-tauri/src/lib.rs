@@ -36,6 +36,7 @@ pub(crate) use perf_trace;
 // Re-export async logging macros for external use (removed due to macro conflicts)
 
 // Declare audio module
+pub mod action_items;
 pub mod api;
 pub mod audio;
 pub mod config;
@@ -824,6 +825,12 @@ pub fn run() {
             // Export commands
             export::api_export_meeting,
             export::api_print_window,
+            // Action items
+            action_items::api_list_action_items,
+            action_items::api_add_action_item,
+            action_items::api_set_action_item_done,
+            action_items::api_edit_action_item,
+            action_items::api_delete_action_item,
             // Built-in AI commands
             summary::summary_engine::commands::builtin_ai_list_models,
             summary::summary_engine::commands::builtin_ai_get_model_info,

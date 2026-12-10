@@ -44,6 +44,7 @@ graph TD
 *   **Export:** A meeting can be saved as Markdown or Word, or printed (and saved as PDF from the print dialog), from the meeting's More menu. The UI builds one Markdown text; [export/](../frontend/src-tauri/src/export/) writes it as is or turns it into a .docx with the existing `zip` crate, and only after the user picks a location in the save dialog. PDF uses the system print dialog, so text in any script prints with the system's fonts.
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
 *   **Summary templates:** A template lists the sections a summary is written in. Built-in templates ship with the app; people make and edit their own in Settings > Summary, saved as JSON in the app data folder (see the [templates README](../frontend/src-tauri/templates/README.md)). Template ids become file names, so they are limited to ASCII letters, digits, `_` and `-`.
+*   **Action items:** [action_items/](../frontend/src-tauri/src/action_items/) reads tasks from the action section of each summary ("Action items", "Next steps", "Follow-ups", "Tasks"): table rows and list items, with owner and due date when given. No model runs for this. Items are read again only when a summary changes; ticked or edited items are kept, and removed ones stay removed. Items can also be added by hand. The Action items page lists them across meetings.
 
 ## Frontend and Native Communication
 
