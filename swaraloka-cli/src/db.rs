@@ -466,8 +466,24 @@ pub mod tests {
             .await
             .is_err());
         assert_eq!(db.meetings(10).await.unwrap().len(), 2);
-        // This schema has no action items table yet.
-        assert_eq!(db.action_items(None, 10).await.unwrap(), None);
+        // Action items written the way the app writes them.
+        let writer = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO action_items (id, meeting_id, text, owner, done, source, created_at, updated_at)
+             VALUES ('a1', 'meeting-aaa1', 'Send the budget', 'Ben', 0, 'summary', '2026-12-01', '2026-12-01')",
+        )
+        .execute(&writer)
+        .await
+        .unwrap();
+        writer.close().await;
+        let items = db.action_items(None, 10).await.unwrap().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].text, "Send the budget");
+        assert_eq!(items[0].meeting_title.as_deref(), Some("Weekly sync"));
         assert!(Db::open(Path::new("/nonexistent/swaraloka.sqlite"))
             .await
             .is_err());

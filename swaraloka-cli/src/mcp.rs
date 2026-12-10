@@ -411,7 +411,7 @@ mod tests {
         .await;
         assert!(tool_text(&transcript).contains("[00:07] Ben will check the budget."));
         let actions = ask(&mut db, call("list_action_items", json!({}))).await;
-        assert!(tool_text(&actions).contains("does not track"));
+        assert_eq!(tool_text(&actions).trim(), "[]");
 
         let missing = ask(&mut db, call("get_summary", json!({"meeting_id": "nope"}))).await;
         assert_eq!(missing["result"]["isError"], true);
