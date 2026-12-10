@@ -3535,6 +3535,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "memory-bench"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hound",
+ "log",
+ "ndarray",
+ "once_cell",
+ "ort",
+ "regex",
+ "serde",
+ "serde_json",
+ "silero",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.18",
+ "whisper-rs",
+]
+
+[[package]]
 name = "memory-stats"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6001,6 +6021,7 @@ dependencies = [
  "infer 0.15.0",
  "keyring",
  "lazy_static",
+ "libc",
  "libpulse-binding",
  "libsqlite3-sys",
  "log",
