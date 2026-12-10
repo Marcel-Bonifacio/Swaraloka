@@ -51,7 +51,38 @@ export const secondPassKey = (choice: SecondPass) => `${choice.provider}:${choic
  * Starts the second pass for a meeting that was just saved, when one is chosen.
  * Returns whether it started.
  */
-export async function startSecondPass(meetingId: string, folderPath: string | null): Promise<boolean> {
+/**
+ * Starts the second pass for a just-saved meeting, if one is chosen. `afterwards` runs once the
+ * pass has ended, or right away when no pass starts.
+ */
+export async function startSecondPass(
+  meetingId: string,
+  folderPath: string | null,
+  afterwards?: () => unknown,
+): Promise<boolean> {
+  let stopListening: (() => void) | null = null;
+  if (afterwards) {
+    try {
+      // Listen before starting, so a pass that ends quickly isn't missed.
+      const { listen } = await import('@tauri-apps/api/event');
+      stopListening = await listen<{ meeting_id: string }>('second-pass-finished', ({ payload }) => {
+        if (payload.meeting_id !== meetingId) return;
+        stopListening?.();
+        void afterwards();
+      });
+    } catch (error) {
+      console.warn('Could not follow the second pass:', error);
+    }
+  }
+  const started = await tryStartSecondPass(meetingId, folderPath);
+  if (afterwards && (!started || !stopListening)) {
+    stopListening?.();
+    void afterwards();
+  }
+  return started;
+}
+
+async function tryStartSecondPass(meetingId: string, folderPath: string | null): Promise<boolean> {
   if (!folderPath) return false;
   try {
     const [settings, live] = await Promise.all([

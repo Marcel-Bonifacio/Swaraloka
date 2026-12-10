@@ -68,6 +68,16 @@ interface MockSegment {
   audio_end_time: number;
   duration: number;
   confidence: number;
+  /** 'mic' or 'system': the side of the call (recordings with both sides). */
+  speaker?: string;
+  speaker_id?: string;
+  speaker_group?: number;
+}
+
+interface MockPerson {
+  id: string;
+  name: string;
+  knowsVoice: boolean;
 }
 
 interface MockSummary {
@@ -83,6 +93,8 @@ interface MockMeeting {
   title: string;
   created_at: string;
   folder_path: string;
+  /** Sidebar folder (not the recording folder on disk). */
+  folder_id?: string | null;
   transcripts: MockSegment[];
   summary: MockSummary;
   summaryLanguage: string | null;
@@ -130,12 +142,45 @@ function parseFlags() {
   };
 }
 
+interface MockTemplate {
+  name: string;
+  description: string;
+  sections: { title: string; instruction: string; format: string; item_format?: string }[];
+}
+
+const BUILTIN_TEMPLATES: Record<string, MockTemplate> = {
+  standard_meeting: {
+    name: 'Standard Meeting Notes',
+    description: 'A standard template for general meetings, focusing on key outcomes and actions.',
+    sections: [
+      { title: 'Summary', instruction: 'Provide a brief, one-paragraph executive summary of the entire meeting.', format: 'paragraph' },
+      { title: 'Key Decisions', instruction: 'List the most important decisions made during the meeting.', format: 'list' },
+      {
+        title: 'Action Items',
+        instruction: 'List all assigned tasks with their owners and due date.',
+        format: 'list',
+        item_format: '| **Owner** | Task | Due |\n| --- | --- | --- |',
+      },
+    ],
+  },
+  daily_standup: {
+    name: 'Daily Standup',
+    description: 'Yesterday, today and blockers for each person.',
+    sections: [
+      { title: 'Yesterday', instruction: 'What each person finished.', format: 'list' },
+      { title: 'Today', instruction: 'What each person plans to do.', format: 'list' },
+      { title: 'Blockers', instruction: 'Anything stopping progress.', format: 'list' },
+    ],
+  },
+};
+
 export function installTauriMock(): void {
   const w = window as any;
   if (w.__TAURI_INTERNALS__?.invoke) return;
 
   const flags = parseFlags();
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  let askCancelled = false;
 
   // ---------------------------------------------------------------- callbacks and events
   const callbacks = new Map<number, Callback>();
@@ -164,6 +209,10 @@ export function installTauriMock(): void {
   };
 
   // ---------------------------------------------------------------- synthetic state
+  const templates: Record<string, MockTemplate> = structuredClone(BUILTIN_TEMPLATES);
+  const customTemplates = new Set<string>();
+  const templateKind = (id: string) => ({ custom: customTemplates.has(id), builtin: id in BUILTIN_TEMPLATES });
+
   const meetings: MockMeeting[] = [
     makeMeeting('mock-1', 'Weekly product sync', 1 * HOUR, 60, true),
     makeMeeting('mock-2', 'Design review: onboarding flow', 3 * HOUR, 24, false),
@@ -172,8 +221,119 @@ export function installTauriMock(): void {
     makeMeeting('mock-5', 'Quarterly review', 20 * DAY, 12, true),
     makeMeeting('mock-6', 'Empty recording', 45 * DAY, 0, false),
   ];
+
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  const actionItems: Args[] = [
+    { id: 'action-1', meeting_id: 'mock-1', meeting_title: 'Weekly product sync', meeting_date: hoursAgo(1), text: 'Draft the release notes', owner: 'Ana', due: 'Friday', done: false, source: 'summary' },
+    { id: 'action-2', meeting_id: 'mock-1', meeting_title: 'Weekly product sync', meeting_date: hoursAgo(1), text: 'Measure transcription speed on older laptops', owner: 'Ben', due: 'Next sync', done: false, source: 'summary' },
+    { id: 'action-3', meeting_id: 'mock-1', meeting_title: 'Weekly product sync', meeting_date: hoursAgo(1), text: 'Share the recording with the team', owner: null, due: null, done: true, source: 'summary' },
+    { id: 'action-4', meeting_id: 'mock-2', meeting_title: 'Design review: onboarding flow', meeting_date: hoursAgo(3), text: 'Move the design review to Tuesday', owner: null, due: 'Tuesday', done: false, source: 'summary' },
+  ];
   let meetingCounter = meetings.length;
+
+  // Privacy: retention, encryption and a small activity log (hashes are placeholders).
+  const privacy = {
+    deleteMeetingsAfterDays: null as number | null,
+    deleteAudioAfterDays: null as number | null,
+    encryptMeetings: false,
+  };
+  const audioDeleted = new Set<string>();
+  type MockActivity = { id: number; ts: string; actor: string; action: string; objectId: string | null; details: Args };
+  const activity: MockActivity[] = [];
+  const logActivity = (actor: string, action: string, objectId: string | null, details: Args, ageMs = 0) => {
+    activity.push({ id: activity.length + 1, ts: new Date(Date.now() - ageMs).toISOString(), actor, action, objectId, details });
+  };
+  logActivity('you', 'model.downloaded', null, { kind: 'parakeet', model: 'parakeet-tdt-0.6b-v3-int8' }, 30 * DAY);
+  logActivity('you', 'provider.changed', null, { use: 'summaries', provider: 'builtin-ai', model: 'qwen3.5:2b' }, 30 * DAY);
+  logActivity('you', 'summary.requested', 'mock-5', { provider: 'builtin-ai', model: 'qwen3.5:2b' }, 20 * DAY);
+  logActivity('you', 'key.saved', null, { use: 'summaries', provider: 'openai' }, 2 * DAY);
+  logActivity('you', 'summary.requested', 'mock-3', { provider: 'openai', model: 'gpt-5-mini' }, 1 * DAY);
+  const ageDays = (m: MockMeeting) => (Date.now() - new Date(m.created_at).getTime()) / DAY;
+  const retentionSweep = (a: Args, apply: boolean) => {
+    const meetingsDays = (a.deleteMeetingsAfterDays as number | null) ?? null;
+    const audioDays = (a.deleteAudioAfterDays as number | null) ?? null;
+    let deletedMeetings = 0;
+    let recordings = 0;
+    for (const m of [...meetings]) {
+      if (meetingsDays !== null && ageDays(m) > meetingsDays) {
+        deletedMeetings += 1;
+        if (apply) {
+          meetings.splice(meetings.indexOf(m), 1);
+          logActivity('app', 'meeting.deleted', m.id, { reason: 'kept long enough', meetingDate: m.created_at, filesRemoved: 3 });
+        }
+      } else if (audioDays !== null && ageDays(m) > audioDays && !audioDeleted.has(m.id)) {
+        recordings += 1;
+        if (apply) {
+          audioDeleted.add(m.id);
+          logActivity('app', 'recording.deleted', m.id, { reason: 'kept long enough', filesRemoved: 1 });
+        }
+      }
+    }
+    return { meetings: deletedMeetings, recordings };
+  };
   const findMeeting = (id: string) => meetings.find((m) => m.id === id);
+
+  // Speakers: synthetic people, and the first meeting already has names and unnamed voices.
+  const speakerModel = { downloaded: true, downloading: false };
+  const people: MockPerson[] = [
+    { id: 'me', name: 'Me', knowsVoice: true },
+    { id: 'person-ana', name: 'Ana', knowsVoice: true },
+  ];
+  meetings[0].transcripts.forEach((t, i) => {
+    const turn = Math.floor(i / 3) % 4;
+    if (turn === 0) t.speaker = 'mic';
+    else {
+      t.speaker = 'system';
+      if (turn === 1) t.speaker_id = 'person-ana';
+      else t.speaker_group = turn - 1;
+    }
+  });
+  meetings[1].transcripts.forEach((t, i) => (t.speaker = Math.floor(i / 2) % 2 === 0 ? 'mic' : 'system'));
+  const speakerName = (t: MockSegment) => {
+    const person = people.find((p) => p.id === (t.speaker_id ?? (t.speaker === 'mic' ? 'me' : undefined)));
+    if (person) return person.name;
+    if (t.speaker_group !== undefined) return `Speaker ${t.speaker_group}`;
+    return t.speaker === 'system' ? 'Others' : undefined;
+  };
+  const present = (t: MockSegment) => {
+    const { speaker: _source, ...rest } = t;
+    return { ...rest, speaker_name: speakerName(t) };
+  };
+  const personNamed = (name: string) => {
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 60);
+    let person = people.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+    if (!person) {
+      person = { id: `person-${people.length + 1}`, name: clean, knowsVoice: false };
+      people.push(person);
+    }
+    person.knowsVoice = true;
+    return person;
+  };
+
+  // Sidebar folders (same rules as database/repositories/folder.rs, without the depth limit).
+  type MockFolder = { id: string; name: string; parent_id: string | null; created_at: string };
+  const folders: MockFolder[] = [
+    { id: 'folder-work', name: 'Work', parent_id: null, created_at: new Date().toISOString() },
+    { id: 'folder-clients', name: 'Clients', parent_id: 'folder-work', created_at: new Date().toISOString() },
+  ];
+  findMeeting('mock-3')!.folder_id = 'folder-clients';
+  findMeeting('mock-4')!.folder_id = 'folder-work';
+  let folderCounter = folders.length;
+  const findFolder = (id: unknown) => {
+    const folder = folders.find((f) => f.id === id);
+    if (!folder) throw 'That folder no longer exists.';
+    return folder;
+  };
+  const folderName = (name: unknown) => {
+    const clean = String(name ?? '').trim();
+    if (!clean) throw 'Add a name.';
+    if (clean.length > 80) throw 'Use a name of up to 80 characters.';
+    return clean;
+  };
+  const isInside = (folderId: string, candidate: string | null) => {
+    for (let c = candidate; c; c = folders.find((f) => f.id === c)?.parent_id ?? null) if (c === folderId) return true;
+    return false;
+  };
 
   let onboardingCompleted = !flags.onboarding;
   const store = new Map<string, unknown>([['show_recording_notification', true]]);
@@ -195,6 +355,7 @@ export function installTauriMock(): void {
     device_selection_version: [1, 1],
     preferred_mic_device: null,
     preferred_system_device: null,
+    detect_meetings: true,
   };
   let notificationSettings: Args = {
     recording_notifications: true,
@@ -229,6 +390,8 @@ export function installTauriMock(): void {
   ];
   const builtinModels: Args[] = [
     { name: 'gemma3:1b', display_name: 'Gemma 3 1B (Fast)', status: { type: flags.onboarding ? 'not_downloaded' : 'available' }, path: '', size_mb: 806, context_size: 32768, description: 'Small and fast.', gguf_file: 'gemma3-1b.gguf' },
+    { name: 'gemma4:e4b', display_name: 'Gemma 4 E4B', status: { type: 'not_downloaded' }, path: '', size_mb: 4747, context_size: 32768, description: 'Gemma 4 model for detailed summaries.', gguf_file: 'gemma-4-E4B-it-Q4_K_M.gguf' },
+    { name: 'gemma4:e2b', display_name: 'Gemma 4 E2B', status: { type: 'not_downloaded' }, path: '', size_mb: 2963, context_size: 32768, description: 'Smaller Gemma 4 model.', gguf_file: 'gemma-4-E2B-it-Q4_K_M.gguf' },
     { name: 'gemma3:4b', display_name: 'Gemma 3 4B (Balanced)', status: { type: 'not_downloaded' }, path: '', size_mb: 2490, context_size: 32768, description: 'Better summaries, slower.', gguf_file: 'gemma3-4b.gguf' },
   ];
   const ollamaModels: Args[] = [
@@ -277,6 +440,7 @@ export function installTauriMock(): void {
       audio_end_time: rec.seconds,
       duration: rec.seconds - start,
       confidence: 0.6 + ((rec.seq * 13) % 40) / 100,
+      speaker: Math.floor((rec.seq - 1) / 2) % 2 === 0 ? 'mic' : 'system',
     };
     rec.segments.push(segment);
     emit('transcript-update', {
@@ -290,6 +454,7 @@ export function installTauriMock(): void {
       audio_start_time: segment.audio_start_time,
       audio_end_time: segment.audio_end_time,
       duration: segment.duration,
+      speaker: segment.speaker,
     });
   }
 
@@ -330,6 +495,19 @@ export function installTauriMock(): void {
     data: m.summary.data,
     error: m.summary.error,
   });
+
+  const webhooks: Args[] = [];
+  const mockAccounts = [
+    {
+      provider: 'google',
+      connected: true,
+      email: 'someone@example.com',
+      has_client: true,
+      custom_client: true,
+      client_id: 'mock.apps.googleusercontent.com',
+    },
+    { provider: 'microsoft', connected: false, email: null, has_client: false, custom_client: false, client_id: null },
+  ];
 
   const handlers: Record<string, (args: Args) => unknown> = {
     // Event plugin
@@ -405,19 +583,183 @@ export function installTauriMock(): void {
     api_get_meetings: () =>
       [...meetings]
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
-        .map((m) => ({ id: m.id, title: m.title, created_at: m.created_at })),
-    api_search_transcripts: ({ query }) => {
-      const q = String(query ?? '').toLowerCase().trim();
-      if (!q) return [];
-      return meetings.flatMap((m) => {
-        const hit = m.transcripts.find((t) => t.text.toLowerCase().includes(q));
-        return hit ? [{ id: m.id, title: m.title, matchContext: hit.text, timestamp: hit.timestamp }] : [];
+        .map((m) => ({
+          id: m.id,
+          title: m.title,
+          created_at: m.created_at,
+          folder_id: m.folder_id ?? null,
+          duration_seconds: m.transcripts.length ? Math.max(...m.transcripts.map((t) => t.audio_end_time)) : null,
+        })),
+    api_list_folders: () => folders.map((f) => ({ ...f })),
+    api_create_folder: ({ name, parentId }) => {
+      if (parentId) findFolder(parentId);
+      const folder = {
+        id: `folder-${++folderCounter}`,
+        name: folderName(name),
+        parent_id: (parentId as string) ?? null,
+        created_at: new Date().toISOString(),
+      };
+      folders.push(folder);
+      return { ...folder };
+    },
+    api_rename_folder: ({ folderId, name }) => {
+      findFolder(folderId).name = folderName(name);
+      return null;
+    },
+    api_move_folder: ({ folderId, parentId }) => {
+      const folder = findFolder(folderId);
+      if (parentId) findFolder(parentId);
+      if (isInside(folder.id, (parentId as string) ?? null)) throw "A folder can't go inside itself or one of its own folders.";
+      folder.parent_id = (parentId as string) ?? null;
+      return null;
+    },
+    api_delete_folder: ({ folderId }) => {
+      const folder = findFolder(folderId);
+      for (const f of folders) if (f.parent_id === folder.id) f.parent_id = folder.parent_id;
+      for (const m of meetings) if (m.folder_id === folder.id) m.folder_id = folder.parent_id;
+      folders.splice(folders.indexOf(folder), 1);
+      return null;
+    },
+    // Accounts: Google connected with a synthetic address, Microsoft not set up.
+    api_accounts_status: () => mockAccounts.map((a) => ({ ...a })),
+    api_accounts_set_client: ({ provider, clientId }) => {
+      const account = mockAccounts.find((a) => a.provider === provider)!;
+      const id = String(clientId ?? '').trim();
+      Object.assign(account, {
+        client_id: id || null,
+        custom_client: Boolean(id),
+        has_client: Boolean(id),
+        connected: false,
+        email: null,
       });
+      return { ...account };
+    },
+    api_accounts_connect: async ({ provider }) => {
+      await new Promise((r) => setTimeout(r, 1200));
+      const account = mockAccounts.find((a) => a.provider === provider)!;
+      Object.assign(account, { connected: true, email: `someone@example.${provider === 'google' ? 'com' : 'org'}` });
+      return { ...account };
+    },
+    api_accounts_cancel_connect: () => null,
+    api_accounts_disconnect: ({ provider }) => {
+      const account = mockAccounts.find((a) => a.provider === provider)!;
+      Object.assign(account, { connected: false, email: null });
+      return { ...account };
+    },
+    api_calendar_events: ({ start, end }) => {
+      if (!mockAccounts.some((a) => a.connected)) return { events: [], problems: [] };
+      const from = new Date(start as string);
+      const to = new Date(end as string);
+      const events = [];
+      for (let d = new Date(from); d < to; d.setDate(d.getDate() + 1)) {
+        const day = d.getDay();
+        if (day === 0 || day === 6) continue;
+        const at = (h: number, m = 0) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m).toISOString();
+        const key = d.toISOString().slice(0, 10);
+        events.push({
+          provider: 'google',
+          id: `standup-${key}`,
+          title: 'Team standup',
+          start: at(9),
+          end: at(9, 15),
+          all_day: false,
+          location: null,
+          url: 'https://calendar.google.com/calendar/event?eid=mock',
+        });
+        if (day === 2) {
+          events.push({
+            provider: 'google',
+            id: `review-${key}`,
+            title: 'Design review',
+            start: at(14),
+            end: at(15),
+            all_day: false,
+            location: 'Room 2',
+            url: null,
+          });
+        }
+      }
+      return { events, problems: [] };
+    },
+    api_send_to_google_doc: () => ({ url: 'https://docs.google.com/document/d/mock/edit' }),
+    api_send_to_google_sheet: () => ({ url: 'https://docs.google.com/spreadsheets/d/mock/edit' }),
+    api_open_web_link: () => null,
+    api_move_meetings: ({ meetingIds, folderId }) => {
+      if (folderId) findFolder(folderId);
+      let moved = 0;
+      for (const id of (meetingIds as string[]) ?? []) {
+        const m = findMeeting(id);
+        if (m) {
+          m.folder_id = (folderId as string) ?? null;
+          moved++;
+        }
+      }
+      return moved;
+    },
+    api_search_transcripts: ({ query }) => {
+      // Every word must appear somewhere in the meeting, as in the native search.
+      const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+      if (!words.length) return [];
+      return meetings.flatMap((m) => {
+        const texts = [m.title, ...m.transcripts.map((t) => t.text)].map((t) => t.toLowerCase());
+        if (!words.every((w) => texts.some((t) => t.includes(w)))) return [];
+        const hit = m.transcripts.find((t) => words.some((w) => t.text.toLowerCase().includes(w)));
+        return [
+          hit
+            ? { id: m.id, title: m.title, matchContext: hit.text, timestamp: hit.timestamp, source: 'transcript' }
+            : { id: m.id, title: m.title, matchContext: '', timestamp: '', source: 'title' },
+        ];
+      });
+    },
+    // Ask: a synthetic answer citing the first passages that share a word with the question.
+    api_ask_meetings: async ({ question }) => {
+      const filler = new Set(['about', 'what', 'when', 'where', 'which', 'with', 'that', 'this', 'there', 'news']);
+      const words = String(question ?? '')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length > 3 && !filler.has(w));
+      askCancelled = false;
+      const sources = meetings
+        .flatMap((m) =>
+          m.transcripts
+            .filter((t) => words.some((w) => t.text.toLowerCase().includes(w)))
+            .slice(0, 1)
+            .map((t) => ({ m, t })),
+        )
+        .slice(0, 3)
+        .map(({ m, t }, i) => ({
+          number: i + 1,
+          cited: i < 2,
+          meetingId: m.id,
+          meetingTitle: m.title,
+          meetingDate: m.created_at,
+          kind: 'transcript',
+          atSeconds: t.audio_start_time,
+          text: t.text,
+        }));
+      await sleep(1200);
+      if (askCancelled) throw 'Stopped.';
+      if (sources.length === 0) return { answer: '', sources: [] };
+      const answer =
+        sources.length > 1
+          ? `It came up in two meetings [1][2]. In "${sources[0].meetingTitle}" the team agreed on next steps [1], and "${sources[1].meetingTitle}" followed up on it [2].`
+          : `It came up in "${sources[0].meetingTitle}" [1].`;
+      return { answer, sources };
+    },
+    api_ask_cancel: () => {
+      askCancelled = true;
+      return null;
     },
     api_get_meeting: ({ meetingId }) => {
       const m = findMeeting(meetingId);
       if (!m) throw 'Meeting not found';
-      return { id: m.id, title: m.title, created_at: m.created_at, updated_at: m.created_at, transcripts: m.transcripts };
+      return {
+        id: m.id,
+        title: m.title,
+        created_at: m.created_at,
+        updated_at: m.created_at,
+        transcripts: m.transcripts.map(present),
+      };
     },
     api_get_meeting_metadata: ({ meetingId }) => {
       const m = findMeeting(meetingId);
@@ -426,7 +768,11 @@ export function installTauriMock(): void {
     },
     api_get_meeting_transcripts: ({ meetingId, limit = 100, offset = 0 }) => {
       const all = findMeeting(meetingId)?.transcripts ?? [];
-      return { transcripts: all.slice(offset, offset + limit), total_count: all.length, has_more: offset + limit < all.length };
+      return {
+        transcripts: all.slice(offset, offset + limit).map(present),
+        total_count: all.length,
+        has_more: offset + limit < all.length,
+      };
     },
     api_save_meeting_title: ({ meetingId, title }) => {
       const m = findMeeting(meetingId);
@@ -436,7 +782,8 @@ export function installTauriMock(): void {
     api_delete_meeting: ({ meetingId }) => {
       const index = meetings.findIndex((m) => m.id === meetingId);
       if (index === -1) throw 'Meeting not found';
-      meetings.splice(index, 1);
+      const [gone] = meetings.splice(index, 1);
+      logActivity('you', 'meeting.deleted', gone.id, { reason: 'deleted', meetingDate: gone.created_at, filesRemoved: 3 });
       return { status: 'success', message: 'Meeting deleted' };
     },
     api_save_transcript: ({ meetingTitle, transcripts }) => {
@@ -448,6 +795,165 @@ export function installTauriMock(): void {
       return { status: 'success', message: 'Transcript saved', meeting_id: id };
     },
     open_meeting_folder: () => null,
+
+    // Speakers
+    speakers_model_status: () => ({ ...speakerModel, sizeBytes: 26_534_127 }),
+    speakers_download_model: async () => {
+      speakerModel.downloading = true;
+      await simulateDownload(26.5, (progress) =>
+        emit('speaker-model-progress', { downloaded: Math.round(265_341.27 * progress), total: 26_534_127 }),
+      );
+      speakerModel.downloading = false;
+      speakerModel.downloaded = true;
+      return null;
+    },
+    speakers_delete_model: () => {
+      speakerModel.downloaded = false;
+      return null;
+    },
+    api_find_speakers: async ({ meetingId }) => {
+      const m = findMeeting(meetingId);
+      if (!m) throw 'Meeting not found';
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const unnamed = m.transcripts.filter((t) => !t.speaker_id && t.speaker !== 'mic');
+      unnamed.forEach((t, i) => (t.speaker_group = (Math.floor(i / 3) % 2) + 1));
+      emit('speakers-updated', { meetingId });
+      return { lines: unnamed.length, speakers: unnamed.length ? Math.min(2, unnamed.length) : 0, recognised: 0 };
+    },
+    api_list_people: () =>
+      people.map((p) => ({
+        ...p,
+        lines: meetings
+          .flatMap((m) => m.transcripts)
+          .filter((t) => (t.speaker_id ?? (t.speaker === 'mic' ? 'me' : undefined)) === p.id).length,
+      })),
+    api_name_speaker: ({ meetingId, group, personId, transcriptId, name }) => {
+      const m = findMeeting(meetingId);
+      if (!m) throw 'Meeting not found';
+      const targets = m.transcripts.filter((t) =>
+        group != null
+          ? t.speaker_group === group && !t.speaker_id
+          : personId != null
+            ? t.speaker_id === personId
+            : t.id === transcriptId,
+      );
+      const person = String(name ?? '').trim() ? personNamed(String(name)) : null;
+      if (!person && group != null) throw 'Type a name.';
+      targets.forEach((t) => {
+        t.speaker_id = person?.id;
+        t.speaker_group = undefined;
+      });
+      emit('speakers-updated', { meetingId });
+      return null;
+    },
+    api_rename_person: ({ id, name }) => {
+      const clean = String(name).trim();
+      if (people.some((p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase())) {
+        throw `Someone is already called ${clean}.`;
+      }
+      const person = people.find((p) => p.id === id);
+      if (person && clean) person.name = clean;
+      return null;
+    },
+    api_delete_person: ({ id }) => {
+      if (id === 'me') {
+        people[0].knowsVoice = false;
+        return null;
+      }
+      meetings.forEach((m) => m.transcripts.forEach((t) => t.speaker_id === id && (t.speaker_id = undefined)));
+      people.splice(
+        people.findIndex((p) => p.id === id),
+        1,
+      );
+      return null;
+    },
+    // Export: no save dialog in the browser. Nothing is written; the Markdown is logged.
+    api_export_meeting: ({ title, markdown, format }) => {
+      console.info('[mock] export', format, markdown);
+      return `/Users/you/Documents/${String(title || 'Meeting')}.${format === 'docx' ? 'docx' : 'md'}`;
+    },
+    api_print_window: () => {
+      window.print();
+      return null;
+    },
+    // Action items
+    api_list_action_items: ({ status, meetingId }) =>
+      actionItems
+        .filter((i) => (status === 'all' ? true : i.done === (status === 'done')))
+        .filter((i) => !meetingId || i.meeting_id === meetingId)
+        .map((i) => ({ ...i })),
+    api_add_action_item: ({ meetingId, text, owner, due }) => {
+      const item = {
+        id: `action-${Date.now()}`,
+        meeting_id: (meetingId as string | null) ?? null,
+        meeting_title: null,
+        meeting_date: null,
+        text: String(text),
+        owner: (owner as string | null) ?? null,
+        due: (due as string | null) ?? null,
+        done: false,
+        source: 'manual',
+      };
+      actionItems.unshift(item);
+      return { ...item };
+    },
+    api_set_action_item_done: ({ id, done }) => {
+      const item = actionItems.find((i) => i.id === id);
+      if (!item) throw 'That action item no longer exists';
+      item.done = Boolean(done);
+      return { ...item };
+    },
+    api_edit_action_item: ({ id, text, owner, due }) => {
+      const item = actionItems.find((i) => i.id === id);
+      if (!item) throw 'That action item no longer exists';
+      Object.assign(item, { text, owner: owner ?? null, due: due ?? null });
+      return { ...item };
+    },
+    api_delete_action_item: ({ id }) => {
+      const index = actionItems.findIndex((i) => i.id === id);
+      if (index >= 0) actionItems.splice(index, 1);
+      return null;
+    },
+    // Webhooks
+    api_list_webhooks: () => webhooks.map(({ secret: _secret, ...hook }) => ({ ...hook })),
+    api_add_webhook: ({ url, includeSummary }) => {
+      if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)/.test(String(url))) throw 'Use an https:// address. http:// is only allowed for localhost';
+      const hook = {
+        id: `hook-${Date.now()}`,
+        url: String(url),
+        secret: 'whsec_' + '0123456789abcdef'.repeat(4),
+        enabled: true,
+        include_summary: Boolean(includeSummary),
+        created_at: new Date().toISOString(),
+        last_status: null,
+        last_attempt_at: null,
+      };
+      webhooks.push(hook);
+      const { secret, ...webhook } = hook;
+      return { webhook, secret };
+    },
+    api_update_webhook: ({ id, enabled, includeSummary }) => {
+      const hook = webhooks.find((h) => h.id === id);
+      if (!hook) throw 'That webhook no longer exists';
+      Object.assign(hook, { enabled, include_summary: includeSummary });
+      return { ...hook, secret: undefined };
+    },
+    api_delete_webhook: ({ id }) => {
+      const index = webhooks.findIndex((h) => h.id === id);
+      if (index >= 0) webhooks.splice(index, 1);
+      return null;
+    },
+    api_get_webhook_secret: ({ id }) => webhooks.find((h) => h.id === id)?.secret,
+    api_test_webhook: async ({ id }) => {
+      const hook = webhooks.find((h) => h.id === id);
+      if (!hook) throw 'That webhook no longer exists';
+      await sleep(300);
+      // The mock sends nothing: addresses containing "fail" pretend the server was unreachable.
+      const ok = !hook.url.includes('fail');
+      Object.assign(hook, { last_status: ok ? '200' : "Couldn't connect", last_attempt_at: new Date().toISOString() });
+      if (!ok) throw "Couldn't connect";
+      return 200;
+    },
     open_external_url: () => null,
     open_recordings_folder: () => null,
     open_database_folder: () => null,
@@ -455,10 +961,30 @@ export function installTauriMock(): void {
     open_parakeet_models_folder: () => null,
 
     // Summaries
-    api_list_templates: () => [
-      { id: 'standard_meeting', name: 'Standard meeting', description: 'Summary, decisions and action items' },
-      { id: 'daily_standup', name: 'Daily standup', description: 'Yesterday, today, blockers' },
-    ],
+    api_list_templates: () =>
+      Object.entries(templates).map(([id, t]) => ({ id, name: t.name, description: t.description, ...templateKind(id) })),
+    api_get_template: ({ templateId }) => {
+      const t = templates[String(templateId)];
+      if (!t) throw `Template '${templateId}' not found`;
+      return { id: templateId, ...structuredClone(t), ...templateKind(String(templateId)) };
+    },
+    api_save_template: ({ templateId, template }) => {
+      const t = template as MockTemplate;
+      const base = t.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'template';
+      let id = templateId ? String(templateId) : base;
+      if (!templateId) for (let n = 2; templates[id]; n++) id = `${base}_${n}`;
+      templates[id] = structuredClone(t);
+      customTemplates.add(id);
+      return { id, name: t.name, description: t.description, ...templateKind(id) };
+    },
+    api_delete_template: ({ templateId }) => {
+      const id = String(templateId);
+      if (!customTemplates.has(id)) throw 'Only templates you made or edited can be deleted';
+      customTemplates.delete(id);
+      if (BUILTIN_TEMPLATES[id]) templates[id] = structuredClone(BUILTIN_TEMPLATES[id]);
+      else delete templates[id];
+      return null;
+    },
     api_get_summary: ({ meetingId }) => {
       const m = findMeeting(meetingId);
       if (!m) return { status: 'idle', meetingName: null, meeting_id: meetingId, start: null, end: null, data: null, error: null };
@@ -553,10 +1079,12 @@ export function installTauriMock(): void {
           downloaded_mb,
           total_mb: model.size_mb,
           speed_mbps: 42,
-          status: progress >= 100 ? 'completed' : 'downloading',
+          status: 'downloading',
         });
       }, 6000);
+      // Like the app: mark the model ready first, then report the download as finished.
       model.status = { type: 'available' };
+      emit('builtin-ai-download-progress', { model: modelName, progress: 100, status: 'completed' });
       return null;
     },
     builtin_ai_cancel_download: ({ modelName }) => {
@@ -668,6 +1196,7 @@ export function installTauriMock(): void {
         display_time: s.timestamp,
         confidence: s.confidence,
         sequence_id: i + 1,
+        speaker: s.speaker,
       })),
     get_transcription_status: () => ({ chunks_in_queue: 0, is_processing: false, last_activity_ms: 0 }),
     start_recording_with_devices_and_meeting: async ({ meetingName }) => {
@@ -775,8 +1304,38 @@ export function installTauriMock(): void {
         }
         secondPassFor = null;
         emit('retranscription-complete', { meeting_id: meetingId, segments_count: findMeeting(meetingId as string)?.transcripts.length ?? 0, duration_seconds: 300, language: null });
+        emit('second-pass-finished', { meeting_id: meetingId });
       })();
       return true;
+    },
+    privacy_get_settings: () => ({
+      preferences: privacy,
+      encryption: { available: true, encrypted: false, error: null, changed: null },
+    }),
+    privacy_preview_retention: (a) => retentionSweep(a, false),
+    privacy_set_retention: (a) => {
+      privacy.deleteMeetingsAfterDays = (a.deleteMeetingsAfterDays as number | null) ?? null;
+      privacy.deleteAudioAfterDays = (a.deleteAudioAfterDays as number | null) ?? null;
+      logActivity('you', 'retention.changed', null, { meetingsDays: privacy.deleteMeetingsAfterDays, recordingsDays: privacy.deleteAudioAfterDays });
+      return retentionSweep(a, true);
+    },
+    privacy_set_encryption: ({ on }) => {
+      privacy.encryptMeetings = Boolean(on);
+      return null;
+    },
+    privacy_restart: () => {
+      throw 'Restarting is only possible in the desktop app.';
+    },
+    privacy_list_activity: ({ limit, before }) =>
+      [...activity]
+        .reverse()
+        .filter((e) => before == null || e.id < (before as number))
+        .slice(0, (limit as number) ?? 100)
+        .map((e) => ({ ...e, prevHash: '', hash: '' })),
+    privacy_check_activity: () => ({ entries: activity.length, intact: true, firstBroken: null }),
+    privacy_export_activity: () => {
+      logActivity('you', 'activity.exported', null, { entries: activity.length });
+      return 'swaraloka-activity.json';
     },
 
     // Audio level monitoring (synthetic levels are not generated)

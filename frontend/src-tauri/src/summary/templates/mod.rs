@@ -33,7 +33,7 @@
 //! Users can add custom templates to:
 //! - macOS: `~/Library/Application Support/Swaraloka/templates/`
 //! - Windows: `%APPDATA%\Swaraloka\templates\`
-//! - Linux: `~/.config/Swaraloka/templates/`
+//! - Linux: `~/.local/share/Swaraloka/templates/`
 //!
 //! Custom templates must follow the JSON schema defined in `types::Template`.
 
@@ -43,8 +43,9 @@ mod types;
 
 // Re-export public API
 pub use loader::{
-    get_template, list_template_ids, list_templates, set_bundled_templates_dir,
-    validate_and_parse_template,
+    delete_custom_template, get_template, is_builtin_template, is_custom_template,
+    is_valid_template_id, list_template_ids, list_templates, new_template_id,
+    save_custom_template, set_bundled_templates_dir, validate_and_parse_template,
 };
 pub use types::{Template, TemplateSection};
 

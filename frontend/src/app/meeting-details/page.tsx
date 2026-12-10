@@ -49,6 +49,7 @@ function MeetingDetailsContent() {
     loadedCount,
     loadMore,
     refetch,
+    refreshSpeakers,
     error: transcriptError,
   } = usePaginatedTranscripts({ meetingId: meetingId || '' });
 
@@ -294,6 +295,7 @@ function MeetingDetailsContent() {
       await refetchMeetings();
     }}
     onRefetchTranscripts={refetch}
+    onSpeakersChanged={refreshSpeakers}
     // Pagination props for efficient transcript loading
     segments={segments}
     hasMore={hasMore}

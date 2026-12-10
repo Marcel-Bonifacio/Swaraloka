@@ -10,8 +10,10 @@ use super::model_manager::{DownloadProgress, ModelInfo, ModelManager};
 
 pub(crate) fn summary_model_priority(model_name: &str) -> u8 {
     match model_name {
-        "qwen3.5:4b" => 4,
-        "qwen3.5:2b" => 3,
+        "qwen3.5:4b" => 6,
+        "qwen3.5:2b" => 5,
+        "gemma4:e4b" => 4,
+        "gemma4:e2b" => 3,
         "gemma3:4b" => 2,
         "gemma3:1b" => 1,
         _ => 0,
@@ -175,6 +177,14 @@ pub async fn builtin_ai_download_model<R: Runtime>(
                     "status": "completed"
                 }),
             );
+            crate::privacy::note(
+                &app,
+                crate::privacy::activity::Actor::You,
+                "model.downloaded",
+                None,
+                serde_json::json!({ "kind": "summary", "model": model_name }),
+            )
+            .await;
             Ok(())
         },
         Err(e) => {
@@ -387,6 +397,9 @@ mod tests {
     #[test]
     fn available_summary_model_priority_prefers_qwen_over_gemma() {
         assert!(summary_model_priority("qwen3.5:4b") > summary_model_priority("qwen3.5:2b"));
+        assert!(summary_model_priority("qwen3.5:2b") > summary_model_priority("gemma4:e4b"));
+        assert!(summary_model_priority("gemma4:e4b") > summary_model_priority("gemma4:e2b"));
+        assert!(summary_model_priority("gemma4:e2b") > summary_model_priority("gemma3:4b"));
         assert!(summary_model_priority("qwen3.5:2b") > summary_model_priority("gemma3:4b"));
         assert!(summary_model_priority("gemma3:4b") > summary_model_priority("gemma3:1b"));
     }

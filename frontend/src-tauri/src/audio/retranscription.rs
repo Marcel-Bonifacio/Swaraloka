@@ -495,6 +495,27 @@ async fn run_retranscription<R: Runtime>(
         .await
         .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
 
+    // Keep the side of the call and names: each new line takes those of the old line it overlaps most.
+    let earlier: Vec<crate::speakers::names::EarlierLine> = sqlx::query(
+        "SELECT audio_start_time, audio_end_time, speaker, speaker_id FROM transcripts
+         WHERE meeting_id = ? AND audio_start_time IS NOT NULL AND audio_end_time IS NOT NULL",
+    )
+    .bind(&meeting_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| anyhow!("Failed to read existing transcripts: {}", e))?
+    .iter()
+    .map(|r| {
+        use sqlx::Row;
+        crate::speakers::names::EarlierLine {
+            start: r.get("audio_start_time"),
+            end: r.get("audio_end_time"),
+            source: r.get("speaker"),
+            person: r.get("speaker_id"),
+        }
+    })
+    .collect();
+
     sqlx::query("DELETE FROM transcripts WHERE meeting_id = ?")
         .bind(&meeting_id)
         .execute(&mut *tx)
@@ -502,9 +523,13 @@ async fn run_retranscription<R: Runtime>(
         .map_err(|e| anyhow!("Failed to delete existing transcripts: {}", e))?;
 
     for segment in &segments {
+        let (source, person) = match (segment.audio_start_time, segment.audio_end_time) {
+            (Some(start), Some(end)) => crate::speakers::names::carry_over(&earlier, start, end),
+            _ => (None, None),
+        };
         sqlx::query(
-            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
-             VALUES (?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker, speaker_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(&segment.id)
         .bind(&meeting_id)
@@ -513,6 +538,8 @@ async fn run_retranscription<R: Runtime>(
         .bind(segment.audio_start_time)
         .bind(segment.audio_end_time)
         .bind(segment.duration)
+        .bind(source)
+        .bind(person)
         .execute(&mut *tx)
         .await
         .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;

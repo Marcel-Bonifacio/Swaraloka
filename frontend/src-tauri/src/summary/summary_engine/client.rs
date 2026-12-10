@@ -309,6 +309,12 @@ pub async fn release_idle_summary_model() -> bool {
     true
 }
 
+/// Process id of the running summary helper, for memory accounting.
+pub async fn summary_helper_pid() -> Option<u32> {
+    let manager = SIDECAR_MANAGER.lock().await.clone()?;
+    manager.process_id()
+}
+
 /// Shutdown the global sidecar (graceful cleanup)
 /// Detaches the current manager and spawns a background task to drain active requests
 pub async fn shutdown_sidecar_gracefully() -> Result<()> {

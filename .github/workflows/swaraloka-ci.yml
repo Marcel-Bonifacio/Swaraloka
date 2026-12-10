@@ -82,6 +82,12 @@ jobs:
         with:
           workspaces: ". -> target"
           key: check-${{ matrix.triple }}
+      - name: Use Strawberry Perl for OpenSSL (Windows)
+        # Meeting encryption builds OpenSSL from source, whose setup needs a full Perl. Git Bash's
+        # own perl lacks modules it uses, so point openssl-src at the runner's Strawberry Perl.
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Placeholder UI bundle
         # tauri::generate_context! needs frontendDist (../out, the Vite outDir) to exist at compile time.
         shell: bash
@@ -100,3 +106,6 @@ jobs:
         run: |
           PKG=$(grep -m1 '^name' frontend/src-tauri/Cargo.toml | cut -d'"' -f2)
           cargo check -p "$PKG" --all-targets
+      - name: Command-line tool tests
+        shell: bash
+        run: cargo test -p swaraloka-cli

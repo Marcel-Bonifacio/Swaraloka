@@ -3,11 +3,15 @@ const { join, resolve } = require('node:path');
 
 // Run before bundling so unverified native code cannot become a release asset.
 try {
-  const requireLlama = process.argv[3] === '--require-llama';
-  if (process.argv.length !== (requireLlama ? 4 : 3)) {
-    throw new Error('Usage: node verify-portable-ggml.cjs <target/profile directory> [--require-llama]');
+  const [directory, ...flags] = process.argv.slice(2);
+  const known = ['--require-llama', '--older-cpus'];
+  if (!directory || flags.some((flag) => !known.includes(flag))) {
+    throw new Error('Usage: node verify-portable-ggml.cjs <target/profile directory> [--require-llama] [--older-cpus]');
   }
-  const buildDirectory = resolve(process.argv[2], 'build');
+  const requireLlama = flags.includes('--require-llama');
+  // The build for older CPUs must not use AVX at all.
+  const olderCpus = flags.includes('--older-cpus');
+  const buildDirectory = resolve(directory, 'build');
   const entries = existsSync(buildDirectory)
     ? readdirSync(buildDirectory, { withFileTypes: true })
     : [];
@@ -36,13 +40,15 @@ try {
         throw new Error(`Host-specific compiler flag in ${cache}: ${line}`);
       }
     }
-    for (const flag of ['GGML_NATIVE', 'GGML_AVX512', 'GGML_AVX512_VBMI', 'GGML_AVX512_VNNI', 'GGML_AVX512_BF16']) {
+    const mustBeOff = ['GGML_NATIVE', 'GGML_AVX512', 'GGML_AVX512_VBMI', 'GGML_AVX512_VNNI', 'GGML_AVX512_BF16'];
+    if (olderCpus) mustBeOff.push('GGML_AVX', 'GGML_AVX2', 'GGML_FMA', 'GGML_F16C');
+    for (const flag of mustBeOff) {
       if (!new RegExp(`^${flag}:BOOL=OFF\\r?$`, 'm').test(contents)) {
         throw new Error(`${flag} must be explicitly OFF in ${cache}`);
       }
     }
   }
-  console.log(`Verified ${requireLlama ? 'Whisper and llama-helper' : 'Whisper'} CPU portability before bundling.`);
+  console.log(`Verified ${requireLlama ? 'Whisper and llama-helper' : 'Whisper'} CPU portability${olderCpus ? ' for older CPUs' : ''} before bundling.`);
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

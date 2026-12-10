@@ -7,6 +7,7 @@ import type { ModelConfig } from '@/components/ModelSettingsModal';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { MeetingHeader } from '@/components/MeetingDetails/MeetingHeader';
+import { useSendTo, type SendTarget } from '@/hooks/meeting-details/useSendTo';
 import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { defaultMeetingTab, hasVisibleSummaryContent } from '@/lib/summary-content';
@@ -17,6 +18,8 @@ import { useSummaryGeneration } from '@/hooks/meeting-details/useSummaryGenerati
 import { useTemplates } from '@/hooks/meeting-details/useTemplates';
 import { useCopyOperations } from '@/hooks/meeting-details/useCopyOperations';
 import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperations';
+import { useSpeakers } from '@/hooks/meeting-details/useSpeakers';
+import { SpeakerName } from '@/components/MeetingDetails/SpeakerName';
 import { useConfig } from '@/contexts/ConfigContext';
 
 // The tab picked last, remembered for this session only (state, not storage).
@@ -40,6 +43,7 @@ export default function PageContent({
   onAutoGenerateComplete,
   onMeetingUpdated,
   onRefetchTranscripts,
+  onSpeakersChanged,
   // Pagination props for efficient transcript loading
   segments,
   hasMore,
@@ -55,6 +59,8 @@ export default function PageContent({
   onAutoGenerateComplete?: () => void;
   onMeetingUpdated?: () => Promise<void>;
   onRefetchTranscripts?: () => Promise<void>;
+  /** Re-reads speaker names without reloading the transcript. */
+  onSpeakersChanged?: () => Promise<void>;
   // Pagination props
   segments?: TranscriptSegmentData[];
   hasMore?: boolean;
@@ -86,6 +92,14 @@ export default function PageContent({
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
   const templates = useTemplates();
   const { setMeetingTitle } = meetingData;
+  const speakers = useSpeakers(meeting.id, async () => {
+    await (onSpeakersChanged ?? onRefetchTranscripts)?.();
+  });
+  const { people, nameSpeaker } = speakers;
+  const renderSpeaker = useCallback(
+    (segment: TranscriptSegmentData) => <SpeakerName segment={segment} people={people} onName={nameSpeaker} />,
+    [people, nameSpeaker],
+  );
 
   // Follow renames made elsewhere (for example in the sidebar).
   useEffect(() => {
@@ -139,6 +153,13 @@ export default function PageContent({
     updateMeetingTitle: meetingData.updateMeetingTitle,
     setAiSummary: meetingData.setAiSummary,
     onOpenModelSettings: handleOpenModelSettings,
+  });
+
+  const sendTo = useSendTo({
+    meeting,
+    meetingTitle: meetingData.meetingTitle,
+    aiSummary: meetingData.aiSummary,
+    summaryRef: meetingData.summaryRef,
   });
 
   const copyOperations = useCopyOperations({
@@ -219,7 +240,13 @@ export default function PageContent({
         onCopyTranscript={copyOperations.handleCopyTranscript}
         onCopySummary={copyOperations.handleCopySummary}
         onOpenMeetingFolder={meetingOperations.handleOpenMeetingFolder}
+        loadExportContent={copyOperations.loadExportContent}
         onRefetchTranscripts={onRefetchTranscripts}
+        onFindSpeakers={speakers.modelReady && segmentCount > 0 ? speakers.findSpeakers : undefined}
+        isFindingSpeakers={speakers.finding}
+        sendTargets={sendTo.targets}
+        sendingTo={sendTo.sending}
+        onSendTo={(id) => void sendTo.send(id as SendTarget)}
       />
       <MeetingDetailsSplitView
         activeTab={activeTab}
@@ -236,6 +263,7 @@ export default function PageContent({
             totalCount={totalCount}
             loadedCount={loadedCount}
             onLoadMore={onLoadMore}
+            renderSpeaker={renderSpeaker}
           />
         }
         summary={

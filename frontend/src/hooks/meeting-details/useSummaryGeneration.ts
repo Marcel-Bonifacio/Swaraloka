@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { transcriptLine } from '@/lib/speakers';
 import {
   CancelSummaryResponse,
   MeetingSummary,
@@ -394,7 +395,9 @@ export function useSummaryGeneration({
 
     return {
       transcriptText: allTranscripts
-        .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${transcript.text}`)
+        .map((transcript) =>
+          transcriptLine(formatTime(transcript.audio_start_time, transcript.timestamp), transcript.text, transcript.speaker_name),
+        )
         .join('\n'),
       transcriptTexts: allTranscripts.map((transcript) => transcript.text),
     };

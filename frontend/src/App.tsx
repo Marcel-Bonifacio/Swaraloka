@@ -15,6 +15,8 @@ import { ConfigProvider, useConfig } from '@/contexts/ConfigContext';
 import { OnboardingProvider } from '@/contexts/OnboardingContext';
 import { loadBetaFeatures } from '@/types/betaFeatures';
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast';
+import { MemoryPressureNotice } from '@/components/shared/MemoryPressureNotice';
+import { MeetingDetectionPrompt } from '@/components/MeetingDetection/MeetingDetectionPrompt';
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider';
 import { ImportDropOverlay } from '@/components/ImportAudio/ImportDropOverlay';
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext';
@@ -24,8 +26,11 @@ import { Button } from '@/components/ui/button';
 import Home from '@/app/page';
 import MeetingDetails from '@/app/meeting-details/page';
 
-// Lazy chunks: settings, import and onboarding are not needed for the first paint.
+// Lazy chunks: settings, Ask, import and onboarding are not needed for the first paint.
 const SettingsPage = lazy(() => import('@/app/settings/page'));
+const ActionsPage = lazy(() => import('@/app/actions/page'));
+const CalendarPage = lazy(() => import('@/app/calendar/page'));
+const AskPage = lazy(() => import('@/app/ask/page'));
 const ImportAudioDialog = lazy(() =>
   import('@/components/ImportAudio/ImportAudioDialog').then((m) => ({ default: m.ImportAudioDialog })),
 );
@@ -78,6 +83,15 @@ function Routes() {
       break;
     case '/settings':
       page = <SettingsPage />;
+      break;
+    case '/actions':
+      page = <ActionsPage />;
+      break;
+    case '/calendar':
+      page = <CalendarPage />;
+      break;
+    case '/ask':
+      page = <AskPage />;
       break;
     default:
       page = <Home />;
@@ -227,8 +241,9 @@ export default function App() {
 
     const setupListeners = async () => {
       // Drag enter/over - show overlay only if beta feature is enabled
-      const unlistenDragEnter = await listen('tauri://drag-enter', () => {
-        if (loadBetaFeatures().importAndRetranscribe) {
+      // Drags that start in the app (a meeting onto a folder) carry no file paths; ignore them.
+      const unlistenDragEnter = await listen<{ paths?: string[] }>('tauri://drag-enter', (event) => {
+        if (event.payload?.paths?.length && loadBetaFeatures().importAndRetranscribe) {
           setShowDropOverlay(true);
         }
       });
@@ -250,9 +265,9 @@ export default function App() {
       unlisteners.push(unlistenDragLeave);
 
       // Drop - process files
-      const unlistenDrop = await listen<{ paths: string[] }>('tauri://drag-drop', (event) => {
+      const unlistenDrop = await listen<{ paths?: string[] }>('tauri://drag-drop', (event) => {
         setShowDropOverlay(false);
-        handleFileDrop(event.payload.paths);
+        if (event.payload?.paths?.length) handleFileDrop(event.payload.paths);
       });
       if (cleanedUpRef.current) {
         unlistenDrop();
@@ -305,6 +320,7 @@ export default function App() {
                       <ImportDialogProvider onOpen={handleOpenImportDialog}>
                         {/* Download progress toast provider - listens for background downloads */}
                         <DownloadProgressToastProvider />
+                        <MemoryPressureNotice />
 
                         {/* Show onboarding or main app */}
                         {!onboardingChecked ? (
@@ -317,6 +333,7 @@ export default function App() {
                           // Inset layout: the sidebar sits on the grey canvas; MainContent renders the
                           // routed page inside one rounded --bg panel inset 8px from the window edges.
                           <div className="flex h-full min-h-0 overflow-hidden bg-canvas text-text">
+                            <MeetingDetectionPrompt />
                             <Sidebar />
                             <MainContent>
                               <Routes />

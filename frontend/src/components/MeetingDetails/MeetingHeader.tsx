@@ -11,6 +11,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { usePlatform } from '@/hooks/usePlatform';
 import { useRouter } from '@/lib/navigation';
 import { RetranscribeDialog } from './RetranscribeDialog';
+import { ExportDialog, type ExportContent } from './ExportDialog';
 
 const INTRO_MEETING: CurrentMeeting = { id: 'intro-call', title: '+ New Call' };
 
@@ -55,6 +56,16 @@ export interface MeetingHeaderProps {
   onCopySummary: () => void;
   onOpenMeetingFolder: () => Promise<void>;
   onRefetchTranscripts?: () => Promise<void>;
+  /** Groups the meeting's lines by voice. Missing when the voice model isn't downloaded. */
+  onFindSpeakers?: () => void;
+  isFindingSpeakers?: boolean;
+  /** Loads the full summary and transcript for Export. */
+  loadExportContent: (parts: { summary: boolean; transcript: boolean }) => Promise<ExportContent>;
+  /** Places to send the meeting to (connected Google and Microsoft accounts). */
+  sendTargets?: { id: string; label: string }[];
+  /** The target being sent to, if any. */
+  sendingTo?: string | null;
+  onSendTo?: (id: string) => void;
 }
 
 /**
@@ -74,12 +85,19 @@ export function MeetingHeader({
   onCopySummary,
   onOpenMeetingFolder,
   onRefetchTranscripts,
+  onFindSpeakers,
+  isFindingSpeakers = false,
+  loadExportContent,
+  sendTargets = [],
+  sendingTo = null,
+  onSendTo,
 }: MeetingHeaderProps) {
   const router = useRouter();
   const platform = usePlatform();
   const { betaFeatures } = useConfig();
   const { meetings, setMeetings, setCurrentMeeting, stopSummaryPolling } = useSidebar();
   const [showRetranscribe, setShowRetranscribe] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -170,7 +188,22 @@ export function MeetingHeader({
             <MenuItem onSelect={onCopySummary} disabled={!canCopySummary}>
               Copy summary
             </MenuItem>
+            <MenuItem onSelect={() => setShowExport(true)} disabled={!canCopyTranscript && !canCopySummary}>
+              Export…
+            </MenuItem>
+            {sendTargets.length > 0 && <MenuSeparator />}
+            {sendTargets.map((target) => (
+              <MenuItem key={target.id} onSelect={() => onSendTo?.(target.id)} disabled={sendingTo !== null}>
+                {sendingTo === target.id ? `Sending to ${target.label}…` : `Send to ${target.label}`}
+              </MenuItem>
+            ))}
+            {sendTargets.length > 0 && <MenuSeparator />}
             <MenuItem onSelect={() => void onOpenMeetingFolder()}>{folderLabel}</MenuItem>
+            {onFindSpeakers && (
+              <MenuItem onSelect={onFindSpeakers} disabled={isFindingSpeakers}>
+                Find speakers
+              </MenuItem>
+            )}
             {canRetranscribe && <MenuItem onSelect={() => setShowRetranscribe(true)}>Re-transcribe…</MenuItem>}
             <MenuSeparator />
             <MenuItem destructive onSelect={() => setConfirmDelete(true)}>
@@ -235,11 +268,22 @@ export function MeetingHeader({
         />
       )}
 
+      <ExportDialog
+        open={showExport}
+        onOpenChange={setShowExport}
+        title={shownTitle}
+        date={date}
+        duration={duration}
+        hasSummary={canCopySummary}
+        hasTranscript={canCopyTranscript}
+        loadContent={loadExportContent}
+      />
+
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title={`Delete “${shownTitle}”?`}
-        description="The transcript and summary will be deleted. The recording folder stays on this computer. You can't undo this."
+        description="The transcript, summary, notes and recording will be deleted from this computer. You can't undo this."
         confirmLabel="Delete"
         tone="danger"
         busy={deleting}

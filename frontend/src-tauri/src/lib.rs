@@ -36,11 +36,18 @@ pub(crate) use perf_trace;
 // Re-export async logging macros for external use (removed due to macro conflicts)
 
 // Declare audio module
+pub mod action_items;
+pub mod accounts;
 pub mod api;
+pub mod ask;
 pub mod audio;
 pub mod config;
 pub mod database;
+pub mod export;
+pub mod folders;
+pub mod meeting_detection;
 pub mod memory_tier;
+pub mod memory_watchdog;
 pub mod notifications;
 pub mod ollama;
 pub mod onboarding;
@@ -49,9 +56,12 @@ pub mod anthropic;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
+pub mod speakers;
+pub mod privacy;
 pub mod state;
 pub mod summary;
 pub mod tuning;
+pub mod webhooks;
 pub mod tray;
 pub mod utils;
 pub mod whisper_engine;
@@ -563,6 +573,21 @@ pub fn run() {
             // Load the memory tier before anything picks models or limits.
             memory_tier::init(_app.handle());
             tuning::init(_app.handle());
+            memory_watchdog::start(_app.handle().clone());
+
+            if memory_tier::needs_older_cpu_build() {
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                log::error!("This build needs a CPU with AVX2; this computer's CPU lacks it");
+                _app.dialog()
+                    .message(
+                        "This copy of Swaraloka needs a newer processor for transcripts and \
+                         summaries. Install the Windows version for older processors, from the \
+                         same release page.",
+                    )
+                    .title("Install the version for older processors")
+                    .kind(MessageDialogKind::Warning)
+                    .show(|_| {});
+            }
 
             log::info!("Starting application...");
 
@@ -647,6 +672,9 @@ pub fn run() {
                 }
             });
 
+            // Offer to record when another app starts using the microphone.
+            meeting_detection::start(_app.handle().clone());
+
             // Initialize ModelManager for summary engine (async, non-blocking)
             let app_handle_for_model_manager = _app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -670,10 +698,25 @@ pub fn run() {
             // }
 
             // Initialize database (handles first launch detection and conditional setup)
-            tauri::async_runtime::block_on(async {
+            let opened = tauri::async_runtime::block_on(async {
                 database::setup::initialize_database_on_startup(&_app.handle()).await
-            })
-            .expect("Failed to initialize database");
+            });
+            if let Err(error) = opened {
+                // An encrypted database whose key can't be read: say why and quit, instead of
+                // crashing on every launch with no explanation.
+                let Some(message) = privacy::encryption::open_error() else {
+                    panic!("Failed to initialize database: {error}");
+                };
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                let handle = _app.handle().clone();
+                _app.dialog()
+                    .message(message)
+                    .title("Swaraloka can't open your meetings")
+                    .kind(MessageDialogKind::Error)
+                    .show(move |_| handle.exit(1));
+                return Ok(());
+            }
+            privacy::start_sweeps(_app.handle().clone());
 
             // Initialize bundled templates directory for dynamic template discovery
             log::info!("Initializing bundled templates directory...");
@@ -773,7 +816,30 @@ pub fn run() {
             api::api_get_meeting_metadata,
             api::api_get_meeting_transcripts,
             api::api_save_meeting_title,
+            folders::api_list_folders,
+            folders::api_create_folder,
+            folders::api_rename_folder,
+            folders::api_move_folder,
+            folders::api_delete_folder,
+            folders::api_move_meetings,
+            accounts::api_accounts_status,
+            accounts::api_accounts_set_client,
+            accounts::api_accounts_connect,
+            accounts::api_accounts_cancel_connect,
+            accounts::api_accounts_disconnect,
+            accounts::api_calendar_events,
+            accounts::api_send_to_google_doc,
+            accounts::api_send_to_google_sheet,
+            accounts::api_open_web_link,
             api::api_save_transcript,
+            speakers::speakers_model_status,
+            speakers::speakers_download_model,
+            speakers::speakers_delete_model,
+            speakers::api_find_speakers,
+            speakers::api_list_people,
+            speakers::api_name_speaker,
+            speakers::api_rename_person,
+            speakers::api_delete_person,
             api::open_meeting_folder,
             api::open_external_url,
             // Custom OpenAI commands
@@ -790,10 +856,31 @@ pub fn run() {
             summary::commands::api_save_meeting_detected_summary_language,
             summary::commands::api_detect_transcript_summary_language,
             summary::commands::api_cancel_summary,
+            ask::api_ask_meetings,
+            ask::api_ask_cancel,
             // Template commands
             summary::template_commands::api_list_templates,
             summary::template_commands::api_get_template_details,
             summary::template_commands::api_validate_template,
+            summary::template_commands::api_get_template,
+            summary::template_commands::api_save_template,
+            summary::template_commands::api_delete_template,
+            // Export commands
+            export::api_export_meeting,
+            export::api_print_window,
+            // Action items
+            action_items::api_list_action_items,
+            action_items::api_add_action_item,
+            action_items::api_set_action_item_done,
+            action_items::api_edit_action_item,
+            action_items::api_delete_action_item,
+            // Webhooks
+            webhooks::api_list_webhooks,
+            webhooks::api_add_webhook,
+            webhooks::api_update_webhook,
+            webhooks::api_delete_webhook,
+            webhooks::api_get_webhook_secret,
+            webhooks::api_test_webhook,
             // Built-in AI commands
             summary::summary_engine::commands::builtin_ai_list_models,
             summary::summary_engine::commands::builtin_ai_get_model_info,
@@ -811,6 +898,14 @@ pub fn run() {
             tuning::tuning_set_second_pass,
             tuning::tuning_start_second_pass,
             tuning::tuning_second_pass_status,
+            privacy::privacy_get_settings,
+            privacy::privacy_preview_retention,
+            privacy::privacy_set_retention,
+            privacy::privacy_set_encryption,
+            privacy::privacy_restart,
+            privacy::privacy_list_activity,
+            privacy::privacy_check_activity,
+            privacy::privacy_export_activity,
             audio::recording_preferences::get_recording_preferences,
             audio::recording_preferences::set_recording_preferences,
             audio::recording_preferences::get_default_recordings_folder_path,

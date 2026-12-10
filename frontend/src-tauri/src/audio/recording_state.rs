@@ -22,6 +22,9 @@ pub struct AudioChunk {
     pub timestamp: f64,
     pub chunk_id: u64,
     pub device_type: DeviceType,
+    /// For speech sent to transcription: which side of the call it came from, when both the
+    /// microphone and the computer's sound are recorded.
+    pub speaker: Option<crate::audio::speaker_source::SpeakerSource>,
 }
 
 /// Processed audio chunk (post-VAD) for recording
@@ -447,6 +450,7 @@ mod linux_capture_error_tests {
 
     fn audio_chunk() -> AudioChunk {
         AudioChunk {
+            speaker: None,
             data: vec![0.25, -0.25],
             sample_rate: 48_000,
             timestamp: 1.0,

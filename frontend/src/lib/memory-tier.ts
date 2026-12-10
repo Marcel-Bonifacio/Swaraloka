@@ -63,3 +63,19 @@ export function tierModelOffer(
     summary: summary.provider === 'builtin-ai' && summary.model !== tier.summaryModel,
   };
 }
+
+/** Payload of the native `memory-pressure` event. */
+export interface MemoryPressure {
+  availableMb: number;
+  recording: boolean;
+}
+
+/** The notice shown when the computer runs low on memory. */
+export function lowMemoryNotice(event: MemoryPressure): { title: string; description: string } {
+  return {
+    title: 'Your computer is low on memory',
+    description: event.recording
+      ? "Close apps you aren't using so the recording keeps up."
+      : "Close apps you aren't using, or choose Lite for Memory use in Settings.",
+  };
+}

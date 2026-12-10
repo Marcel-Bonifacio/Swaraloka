@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { findSpeakersAfterRecording } from '@/lib/speakers';
 import { useRouter } from '@/lib/navigation';
 import { displayTitleFor, forgetDisplayTitle } from '@/lib/meetingTitle';
 import { dismissRecordingNotification } from '@/lib/recordingNotification';
@@ -295,8 +296,9 @@ export function useRecordingStop(
           // Mark meeting as saved in IndexedDB (for recovery system)
           await markMeetingAsSaved();
 
-          // Transcribe the recording again with the second-pass model, if one is chosen.
-          await startSecondPass(meetingId, folderPath);
+          // Transcribe the recording again with the second-pass model, if one is chosen. Voices are
+          // put to names afterwards (when turned on in Settings), since the pass replaces the lines.
+          await startSecondPass(meetingId, folderPath, () => findSpeakersAfterRecording(meetingId));
 
           // Clean up session storage
           sessionStorage.removeItem('last_recording_folder_path');

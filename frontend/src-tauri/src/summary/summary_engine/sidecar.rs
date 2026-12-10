@@ -558,6 +558,12 @@ impl SidecarManager {
         last_activity.elapsed().as_secs()
     }
 
+    /// The helper's process id, or `None` when it is not running or its
+    /// handle is busy being started or stopped.
+    pub fn process_id(&self) -> Option<u32> {
+        self.child_process.try_lock().ok()?.as_ref()?.id()
+    }
+
     /// Start health check loop (runs in background)
     fn start_health_check_loop(&self) {
         let manager = Self {
