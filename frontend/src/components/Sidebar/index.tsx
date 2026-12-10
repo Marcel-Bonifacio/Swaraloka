@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { clsx } from 'clsx';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { ListChecks, Mic, PanelLeftClose, PanelLeftOpen, Search, Settings, Upload, X } from 'lucide-react';
+import { CalendarDays, FolderPlus, ListChecks, Mic, PanelLeftClose, PanelLeftOpen, Search, Settings, Upload, X } from 'lucide-react';
 import { useRouter, usePathname } from '@/lib/navigation';
 import { useSidebar, type CurrentMeeting } from './SidebarProvider';
 import { groupMeetings, meetingTimeLabel, formatElapsed } from './groupMeetings';
@@ -22,6 +22,39 @@ import { Spinner } from '@/components/ui/spinner';
 import Logo from '../Logo';
 import { shouldFocusSearchOnSlash } from '@/lib/utils';
 import { highlightParts } from '@/lib/search-highlight';
+import {
+  buildFolderTree,
+  parseViewOptions,
+  sortMeetings,
+  type Folder,
+  type ViewOptions,
+} from '@/lib/meeting-organize';
+import {
+  FolderNameDialog,
+  FolderTreeView,
+  MoveDialog,
+  ViewOptionsMenu,
+  indent,
+  isOurDrag,
+  readDrag,
+  startDrag,
+  useOpenFolders,
+  type DragItem,
+} from './FolderTree';
+
+const VIEW_STORAGE_KEY = 'swaraloka.meetingView';
+
+function readViewPreference(): ViewOptions {
+  try {
+    return parseViewOptions(typeof window !== 'undefined' ? window.localStorage?.getItem(VIEW_STORAGE_KEY) : null);
+  } catch {
+    return parseViewOptions(null);
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** Sidebar widths in px (spec: 248 expanded, 64 collapsed). */
 export const SIDEBAR_WIDTH = 248;
@@ -172,16 +205,21 @@ function MeetingRow({
   active,
   match,
   query,
+  depth = 0,
   onOpen,
   onRename,
+  onMove,
   onDelete,
 }: {
   meeting: CurrentMeeting;
   active: boolean;
   match?: string;
   query: string;
+  /** Folder nesting level, for the indent in the folder view. */
+  depth?: number;
   onOpen: () => void;
   onRename: () => void;
+  onMove: () => void;
   onDelete: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -195,9 +233,12 @@ function MeetingRow({
     >
       <button
         type="button"
+        draggable
+        onDragStart={(event) => startDrag(event, { kind: 'meeting', id: meeting.id })}
         onClick={onOpen}
         aria-current={active ? 'page' : undefined}
-        className="flex w-full min-w-0 flex-col rounded-control px-2.5 py-1.5 text-left"
+        className="flex w-full min-w-0 flex-col rounded-control py-1.5 pr-2.5 text-left"
+        style={{ paddingLeft: depth > 0 ? indent(depth) + 8 : 10 }}
       >
         <span className="flex w-full min-w-0 items-baseline gap-2">
           <span className={clsx('min-w-0 flex-1 truncate text-body text-ink', active && 'font-medium')}>
@@ -237,6 +278,7 @@ function MeetingRow({
       >
         <MoreMenu size="sm" open={menuOpen} onOpenChange={setMenuOpen} className="min-w-[160px]">
           <MenuItem onSelect={onRename}>Rename…</MenuItem>
+          <MenuItem onSelect={onMove}>Move to…</MenuItem>
           <MenuItem destructive onSelect={onDelete}>
             Delete…
           </MenuItem>
@@ -312,6 +354,8 @@ export default function Sidebar() {
     isSearching,
     meetings,
     setMeetings,
+    folders,
+    refetchFolders,
   } = useSidebar();
   const { openImportDialog } = useImportDialog();
   const { betaFeatures } = useConfig();
@@ -323,6 +367,29 @@ export default function Sidebar() {
   const [renaming, setRenaming] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CurrentMeeting | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Grouping, sorting and folders
+  const [view, setViewState] = useState<ViewOptions>(readViewPreference);
+  const setView = (next: ViewOptions) => {
+    setViewState(next);
+    try {
+      window.localStorage?.setItem(VIEW_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Not saved; the default view returns next time.
+    }
+  };
+  const { open: openFolders, toggle: toggleFolder } = useOpenFolders();
+  const [folderDialog, setFolderDialog] = useState<
+    { mode: 'create'; parent: Folder | null } | { mode: 'rename'; folder: Folder } | null
+  >(null);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [folderDeleteTarget, setFolderDeleteTarget] = useState<Folder | null>(null);
+  const [moveTarget, setMoveTarget] = useState<
+    { kind: 'meeting' | 'folder'; id: string; name: string; currentFolderId: string | null } | null
+  >(null);
+  const [moving, setMoving] = useState(false);
+  const [dropOnList, setDropOnList] = useState(false);
 
   // Focus the search field after "Search" was used in the collapsed sidebar.
   useEffect(() => {
@@ -377,7 +444,18 @@ export default function Sidebar() {
     return meetings.filter((m) => matchById.has(m.id) || (m.title ?? '').toLowerCase().includes(query));
   }, [meetings, query, matchById]);
 
-  const groups = useMemo(() => groupMeetings(visibleMeetings), [visibleMeetings]);
+  // While searching, results are always grouped by date.
+  const groupBy = query ? 'date' : view.groupBy;
+  const sortedMeetings = useMemo(() => sortMeetings(visibleMeetings, view.sortBy), [visibleMeetings, view.sortBy]);
+  const groups = useMemo(() => {
+    if (groupBy === 'none') return sortedMeetings.length ? [{ label: '', meetings: sortedMeetings }] : [];
+    const byDate = groupMeetings(sortedMeetings);
+    return view.sortBy === 'oldest' ? byDate.reverse() : byDate;
+  }, [groupBy, sortedMeetings, view.sortBy]);
+  const tree = useMemo(
+    () => (groupBy === 'folder' ? buildFolderTree(folders, visibleMeetings, view.sortBy) : null),
+    [groupBy, folders, visibleMeetings, view.sortBy],
+  );
 
   const openMeeting = (meeting: CurrentMeeting) => {
     setCurrentMeeting({ id: meeting.id, title: meeting.title });
@@ -385,6 +463,129 @@ export default function Sidebar() {
   };
 
   const goToSettings = () => router.push('/settings');
+  const goToCalendar = () => router.push('/calendar');
+
+  const saveFolderName = async (name: string) => {
+    const dialog = folderDialog;
+    if (!dialog) return;
+    setFolderBusy(true);
+    setFolderError(null);
+    try {
+      if (dialog.mode === 'create') {
+        await invoke('api_create_folder', { name, parentId: dialog.parent?.id ?? null });
+        if (dialog.parent) toggleFolder(dialog.parent.id, true);
+        // Show the new folder.
+        if (view.groupBy !== 'folder') setView({ ...view, groupBy: 'folder' });
+      } else {
+        await invoke('api_rename_folder', { folderId: dialog.folder.id, name });
+      }
+      await refetchFolders();
+      setFolderDialog(null);
+    } catch (error) {
+      setFolderError(errorText(error));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const moveItem = async (item: DragItem, folderId: string | null) => {
+    try {
+      if (item.kind === 'meeting') {
+        const meeting = meetings.find((m) => m.id === item.id);
+        if (!meeting || (meeting.folderId ?? null) === folderId) return;
+        await invoke('api_move_meetings', { meetingIds: [item.id], folderId });
+        setMeetings((list) => list.map((m) => (m.id === item.id ? { ...m, folderId } : m)));
+      } else {
+        const folder = folders.find((f) => f.id === item.id);
+        if (!folder || folder.parent_id === folderId) return;
+        await invoke('api_move_folder', { folderId: item.id, parentId: folderId });
+        await refetchFolders();
+      }
+      if (folderId) toggleFolder(folderId, true);
+    } catch (error) {
+      toast.error("Couldn't move it.", { description: errorText(error) });
+    }
+  };
+
+  const handleMove = async (folderId: string | null) => {
+    if (!moveTarget) return;
+    setMoving(true);
+    await moveItem({ kind: moveTarget.kind, id: moveTarget.id }, folderId);
+    setMoving(false);
+    setMoveTarget(null);
+  };
+
+  const handleDeleteFolder = async () => {
+    const target = folderDeleteTarget;
+    if (!target) return;
+    setFolderBusy(true);
+    try {
+      await invoke('api_delete_folder', { folderId: target.id });
+      // Its meetings and folders now sit where the deleted folder was.
+      setMeetings((list) => list.map((m) => (m.folderId === target.id ? { ...m, folderId: target.parent_id } : m)));
+      await refetchFolders();
+    } catch (error) {
+      toast.error("Couldn't delete the folder.", { description: errorText(error) });
+    } finally {
+      setFolderBusy(false);
+      setFolderDeleteTarget(null);
+    }
+  };
+
+  const folderActions = {
+    onNewFolder: (parent: Folder) => {
+      setFolderError(null);
+      setFolderDialog({ mode: 'create', parent });
+    },
+    onRename: (folder: Folder) => {
+      setFolderError(null);
+      setFolderDialog({ mode: 'rename', folder });
+    },
+    onMove: (folder: Folder) =>
+      setMoveTarget({ kind: 'folder', id: folder.id, name: folder.name, currentFolderId: folder.parent_id }),
+    onDelete: (folder: Folder) => setFolderDeleteTarget(folder),
+    onDrop: (item: DragItem, folderId: string | null) => void moveItem(item, folderId),
+  };
+
+  const renderMeeting = (meeting: CurrentMeeting, depth = 0) => (
+    <MeetingRow
+      key={meeting.id}
+      meeting={meeting}
+      depth={depth}
+      active={currentMeeting?.id === meeting.id}
+      match={matchById.get(meeting.id)}
+      query={query}
+      onOpen={() => openMeeting(meeting)}
+      onRename={() => setRenameTarget(meeting)}
+      onMove={() =>
+        setMoveTarget({ kind: 'meeting', id: meeting.id, name: meeting.title, currentFolderId: meeting.folderId ?? null })
+      }
+      onDelete={() => setDeleteTarget(meeting)}
+    />
+  );
+
+  // Dropping on the list itself, outside any folder, takes a meeting or folder out of its folder.
+  const listDropProps =
+    groupBy === 'folder'
+      ? {
+          onDragOver: (event: DragEvent) => {
+            if (!isOurDrag(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            setDropOnList(true);
+          },
+          onDragLeave: (event: DragEvent) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropOnList(false);
+          },
+          onDrop: (event: DragEvent) => {
+            setDropOnList(false);
+            const item = readDrag(event);
+            if (!item) return;
+            event.preventDefault();
+            void moveItem(item, null);
+          },
+        }
+      : {};
 
   const handleDelete = async () => {
     const target = deleteTarget;
@@ -437,6 +638,7 @@ export default function Sidebar() {
   const collapsed = isCollapsed;
   const isSettings = pathname === '/settings';
   const isActions = pathname === '/actions';
+  const isCalendar = pathname === '/calendar';
   const collapseLabel = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
 
   return (
@@ -502,7 +704,30 @@ export default function Sidebar() {
 
       {/* Meeting list (expanded only) */}
       {!collapsed ? (
-        <nav aria-label="Meetings" className="custom-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        <nav
+          aria-label="Meetings"
+          className={clsx(
+            'custom-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-3 transition-colors duration-150 ease-out',
+            dropOnList && 'bg-fill',
+          )}
+          {...listDropProps}
+        >
+          <div className="flex items-center justify-between gap-1 pb-1 pl-2.5">
+            <h2 className="text-small font-medium text-muted">{query ? 'Results' : 'Meetings'}</h2>
+            <div className="flex items-center">
+              <IconButton
+                label="New folder"
+                size="sm"
+                onClick={() => {
+                  setFolderError(null);
+                  setFolderDialog({ mode: 'create', parent: null });
+                }}
+              >
+                <FolderPlus aria-hidden="true" />
+              </IconButton>
+              <ViewOptionsMenu value={view} onChange={setView} />
+            </div>
+          </div>
           <div aria-live="polite" className="sr-only">
             {query && !isSearching ? `${visibleMeetings.length} ${visibleMeetings.length === 1 ? 'meeting' : 'meetings'} found` : ''}
           </div>
@@ -512,26 +737,26 @@ export default function Sidebar() {
               Searching…
             </p>
           )}
-          {groups.map((group) => (
-            <section key={group.label} className="mt-4 first:mt-1">
-              <h2 className="px-2.5 pb-1 text-small font-medium text-muted">{group.label}</h2>
-              <ul className="flex flex-col gap-px">
-                {group.meetings.map((meeting) => (
-                  <MeetingRow
-                    key={meeting.id}
-                    meeting={meeting}
-                    active={currentMeeting?.id === meeting.id}
-                    match={matchById.get(meeting.id)}
-                    query={query}
-                    onOpen={() => openMeeting(meeting)}
-                    onRename={() => setRenameTarget(meeting)}
-                    onDelete={() => setDeleteTarget(meeting)}
-                  />
-                ))}
-              </ul>
-            </section>
-          ))}
-          {groups.length === 0 && !(query && isSearching) && (
+          {tree ? (
+            <ul className="mt-1 flex flex-col gap-px">
+              <FolderTreeView
+                nodes={tree.folders}
+                open={openFolders}
+                toggle={toggleFolder}
+                actions={folderActions}
+                renderMeeting={renderMeeting}
+              />
+              {tree.meetings.map((meeting) => renderMeeting(meeting))}
+            </ul>
+          ) : (
+            groups.map((group) => (
+              <section key={group.label || 'all'} className="mt-4 first:mt-1">
+                {group.label && <h3 className="px-2.5 pb-1 text-small font-medium text-muted">{group.label}</h3>}
+                <ul className="flex flex-col gap-px">{group.meetings.map((meeting) => renderMeeting(meeting))}</ul>
+              </section>
+            ))
+          )}
+          {(tree ? tree.folders.length + tree.meetings.length === 0 : groups.length === 0) && !(query && isSearching) && (
             <div className="px-2.5 py-6">
               {query ? (
                 <>
@@ -551,7 +776,7 @@ export default function Sidebar() {
         <div className="flex-1" />
       )}
 
-      {/* Footer: Action items, Import audio and Settings */}
+      {/* Footer: Action items, Calendar, Import audio and Settings */}
       <div className={clsx('flex shrink-0 flex-col gap-0.5 pb-3 pt-2', collapsed ? 'items-center px-3' : 'px-3')}>
         <SidebarButton
           icon={<ListChecks aria-hidden="true" />}
@@ -559,6 +784,13 @@ export default function Sidebar() {
           collapsed={collapsed}
           active={isActions}
           onClick={() => router.push('/actions')}
+        />
+        <SidebarButton
+          icon={<CalendarDays aria-hidden="true" />}
+          label="Calendar"
+          collapsed={collapsed}
+          active={isCalendar}
+          onClick={goToCalendar}
         />
         {betaFeatures.importAndRetranscribe && (
           <SidebarButton
@@ -589,6 +821,47 @@ export default function Sidebar() {
         tone="danger"
         busy={deleting}
         onConfirm={handleDelete}
+      />
+
+      {/* Folders */}
+      <FolderNameDialog
+        open={folderDialog !== null}
+        title={
+          folderDialog?.mode === 'rename'
+            ? 'Rename folder'
+            : folderDialog?.parent
+              ? `New folder in “${folderDialog.parent.name}”`
+              : 'New folder'
+        }
+        initialName={folderDialog?.mode === 'rename' ? folderDialog.folder.name : ''}
+        confirmLabel={folderDialog?.mode === 'rename' ? 'Save' : 'Create'}
+        busy={folderBusy}
+        error={folderError}
+        onSave={saveFolderName}
+        onCancel={() => setFolderDialog(null)}
+      />
+      <ConfirmDialog
+        open={folderDeleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setFolderDeleteTarget(null);
+        }}
+        title={`Delete “${folderDeleteTarget?.name ?? ''}”?`}
+        description={`Its meetings and folders move to ${
+          folderDeleteTarget?.parent_id
+            ? `“${folders.find((f) => f.id === folderDeleteTarget.parent_id)?.name ?? 'the folder above'}”`
+            : 'the top of the list'
+        }. No meetings are deleted.`}
+        confirmLabel="Delete folder"
+        tone="danger"
+        busy={folderBusy}
+        onConfirm={handleDeleteFolder}
+      />
+      <MoveDialog
+        target={moveTarget}
+        folders={folders}
+        busy={moving}
+        onMove={handleMove}
+        onCancel={() => setMoveTarget(null)}
       />
 
       {/* Rename */}

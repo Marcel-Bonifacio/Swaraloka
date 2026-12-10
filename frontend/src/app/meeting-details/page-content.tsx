@@ -7,6 +7,7 @@ import type { ModelConfig } from '@/components/ModelSettingsModal';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { MeetingHeader } from '@/components/MeetingDetails/MeetingHeader';
+import { useSendTo, type SendTarget } from '@/hooks/meeting-details/useSendTo';
 import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { defaultMeetingTab, hasVisibleSummaryContent } from '@/lib/summary-content';
@@ -154,6 +155,13 @@ export default function PageContent({
     onOpenModelSettings: handleOpenModelSettings,
   });
 
+  const sendTo = useSendTo({
+    meeting,
+    meetingTitle: meetingData.meetingTitle,
+    aiSummary: meetingData.aiSummary,
+    summaryRef: meetingData.summaryRef,
+  });
+
   const copyOperations = useCopyOperations({
     meeting,
     transcripts: meetingData.transcripts,
@@ -236,6 +244,9 @@ export default function PageContent({
         onRefetchTranscripts={onRefetchTranscripts}
         onFindSpeakers={speakers.modelReady && segmentCount > 0 ? speakers.findSpeakers : undefined}
         isFindingSpeakers={speakers.finding}
+        sendTargets={sendTo.targets}
+        sendingTo={sendTo.sending}
+        onSendTo={(id) => void sendTo.send(id as SendTarget)}
       />
       <MeetingDetailsSplitView
         activeTab={activeTab}

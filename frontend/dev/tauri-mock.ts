@@ -93,6 +93,8 @@ interface MockMeeting {
   title: string;
   created_at: string;
   folder_path: string;
+  /** Sidebar folder (not the recording folder on disk). */
+  folder_id?: string | null;
   transcripts: MockSegment[];
   summary: MockSummary;
   summaryLanguage: string | null;
@@ -260,6 +262,31 @@ export function installTauriMock(): void {
     return person;
   };
 
+  // Sidebar folders (same rules as database/repositories/folder.rs, without the depth limit).
+  type MockFolder = { id: string; name: string; parent_id: string | null; created_at: string };
+  const folders: MockFolder[] = [
+    { id: 'folder-work', name: 'Work', parent_id: null, created_at: new Date().toISOString() },
+    { id: 'folder-clients', name: 'Clients', parent_id: 'folder-work', created_at: new Date().toISOString() },
+  ];
+  findMeeting('mock-3')!.folder_id = 'folder-clients';
+  findMeeting('mock-4')!.folder_id = 'folder-work';
+  let folderCounter = folders.length;
+  const findFolder = (id: unknown) => {
+    const folder = folders.find((f) => f.id === id);
+    if (!folder) throw 'That folder no longer exists.';
+    return folder;
+  };
+  const folderName = (name: unknown) => {
+    const clean = String(name ?? '').trim();
+    if (!clean) throw 'Add a name.';
+    if (clean.length > 80) throw 'Use a name of up to 80 characters.';
+    return clean;
+  };
+  const isInside = (folderId: string, candidate: string | null) => {
+    for (let c = candidate; c; c = folders.find((f) => f.id === c)?.parent_id ?? null) if (c === folderId) return true;
+    return false;
+  };
+
   let onboardingCompleted = !flags.onboarding;
   const store = new Map<string, unknown>([['show_recording_notification', true]]);
 
@@ -421,6 +448,18 @@ export function installTauriMock(): void {
   });
 
   const webhooks: Args[] = [];
+  const mockAccounts = [
+    {
+      provider: 'google',
+      connected: true,
+      email: 'someone@example.com',
+      has_client: true,
+      custom_client: true,
+      client_id: 'mock.apps.googleusercontent.com',
+    },
+    { provider: 'microsoft', connected: false, email: null, has_client: false, custom_client: false, client_id: null },
+  ];
+
   const handlers: Record<string, (args: Args) => unknown> = {
     // Event plugin
     'plugin:event|listen': ({ event, handler }) => {
@@ -495,7 +534,119 @@ export function installTauriMock(): void {
     api_get_meetings: () =>
       [...meetings]
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
-        .map((m) => ({ id: m.id, title: m.title, created_at: m.created_at })),
+        .map((m) => ({
+          id: m.id,
+          title: m.title,
+          created_at: m.created_at,
+          folder_id: m.folder_id ?? null,
+          duration_seconds: m.transcripts.length ? Math.max(...m.transcripts.map((t) => t.audio_end_time)) : null,
+        })),
+    api_list_folders: () => folders.map((f) => ({ ...f })),
+    api_create_folder: ({ name, parentId }) => {
+      if (parentId) findFolder(parentId);
+      const folder = {
+        id: `folder-${++folderCounter}`,
+        name: folderName(name),
+        parent_id: (parentId as string) ?? null,
+        created_at: new Date().toISOString(),
+      };
+      folders.push(folder);
+      return { ...folder };
+    },
+    api_rename_folder: ({ folderId, name }) => {
+      findFolder(folderId).name = folderName(name);
+      return null;
+    },
+    api_move_folder: ({ folderId, parentId }) => {
+      const folder = findFolder(folderId);
+      if (parentId) findFolder(parentId);
+      if (isInside(folder.id, (parentId as string) ?? null)) throw "A folder can't go inside itself or one of its own folders.";
+      folder.parent_id = (parentId as string) ?? null;
+      return null;
+    },
+    api_delete_folder: ({ folderId }) => {
+      const folder = findFolder(folderId);
+      for (const f of folders) if (f.parent_id === folder.id) f.parent_id = folder.parent_id;
+      for (const m of meetings) if (m.folder_id === folder.id) m.folder_id = folder.parent_id;
+      folders.splice(folders.indexOf(folder), 1);
+      return null;
+    },
+    // Accounts: Google connected with a synthetic address, Microsoft not set up.
+    api_accounts_status: () => mockAccounts.map((a) => ({ ...a })),
+    api_accounts_set_client: ({ provider, clientId }) => {
+      const account = mockAccounts.find((a) => a.provider === provider)!;
+      const id = String(clientId ?? '').trim();
+      Object.assign(account, {
+        client_id: id || null,
+        custom_client: Boolean(id),
+        has_client: Boolean(id),
+        connected: false,
+        email: null,
+      });
+      return { ...account };
+    },
+    api_accounts_connect: async ({ provider }) => {
+      await new Promise((r) => setTimeout(r, 1200));
+      const account = mockAccounts.find((a) => a.provider === provider)!;
+      Object.assign(account, { connected: true, email: `someone@example.${provider === 'google' ? 'com' : 'org'}` });
+      return { ...account };
+    },
+    api_accounts_cancel_connect: () => null,
+    api_accounts_disconnect: ({ provider }) => {
+      const account = mockAccounts.find((a) => a.provider === provider)!;
+      Object.assign(account, { connected: false, email: null });
+      return { ...account };
+    },
+    api_calendar_events: ({ start, end }) => {
+      if (!mockAccounts.some((a) => a.connected)) return { events: [], problems: [] };
+      const from = new Date(start as string);
+      const to = new Date(end as string);
+      const events = [];
+      for (let d = new Date(from); d < to; d.setDate(d.getDate() + 1)) {
+        const day = d.getDay();
+        if (day === 0 || day === 6) continue;
+        const at = (h: number, m = 0) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m).toISOString();
+        const key = d.toISOString().slice(0, 10);
+        events.push({
+          provider: 'google',
+          id: `standup-${key}`,
+          title: 'Team standup',
+          start: at(9),
+          end: at(9, 15),
+          all_day: false,
+          location: null,
+          url: 'https://calendar.google.com/calendar/event?eid=mock',
+        });
+        if (day === 2) {
+          events.push({
+            provider: 'google',
+            id: `review-${key}`,
+            title: 'Design review',
+            start: at(14),
+            end: at(15),
+            all_day: false,
+            location: 'Room 2',
+            url: null,
+          });
+        }
+      }
+      return { events, problems: [] };
+    },
+    api_send_to_google_doc: () => ({ url: 'https://docs.google.com/document/d/mock/edit' }),
+    api_send_to_google_sheet: () => ({ url: 'https://docs.google.com/spreadsheets/d/mock/edit' }),
+    api_open_web_link: () => null,
+    api_move_meetings: ({ meetingIds, folderId }) => {
+      if (folderId) findFolder(folderId);
+      let moved = 0;
+      for (const id of (meetingIds as string[]) ?? []) {
+        const m = findMeeting(id);
+        if (m) {
+          m.folder_id = (folderId as string) ?? null;
+          moved++;
+        }
+      }
+      return moved;
+    },
     api_search_transcripts: ({ query }) => {
       // Every word must appear somewhere in the meeting, as in the native search.
       const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);

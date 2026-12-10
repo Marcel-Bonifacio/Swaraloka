@@ -28,6 +28,7 @@ import MeetingDetails from '@/app/meeting-details/page';
 // Lazy chunks: settings, import and onboarding are not needed for the first paint.
 const SettingsPage = lazy(() => import('@/app/settings/page'));
 const ActionsPage = lazy(() => import('@/app/actions/page'));
+const CalendarPage = lazy(() => import('@/app/calendar/page'));
 const ImportAudioDialog = lazy(() =>
   import('@/components/ImportAudio/ImportAudioDialog').then((m) => ({ default: m.ImportAudioDialog })),
 );
@@ -83,6 +84,9 @@ function Routes() {
       break;
     case '/actions':
       page = <ActionsPage />;
+      break;
+    case '/calendar':
+      page = <CalendarPage />;
       break;
     default:
       page = <Home />;
@@ -232,8 +236,9 @@ export default function App() {
 
     const setupListeners = async () => {
       // Drag enter/over - show overlay only if beta feature is enabled
-      const unlistenDragEnter = await listen('tauri://drag-enter', () => {
-        if (loadBetaFeatures().importAndRetranscribe) {
+      // Drags that start in the app (a meeting onto a folder) carry no file paths; ignore them.
+      const unlistenDragEnter = await listen<{ paths?: string[] }>('tauri://drag-enter', (event) => {
+        if (event.payload?.paths?.length && loadBetaFeatures().importAndRetranscribe) {
           setShowDropOverlay(true);
         }
       });
@@ -255,9 +260,9 @@ export default function App() {
       unlisteners.push(unlistenDragLeave);
 
       // Drop - process files
-      const unlistenDrop = await listen<{ paths: string[] }>('tauri://drag-drop', (event) => {
+      const unlistenDrop = await listen<{ paths?: string[] }>('tauri://drag-drop', (event) => {
         setShowDropOverlay(false);
-        handleFileDrop(event.payload.paths);
+        if (event.payload?.paths?.length) handleFileDrop(event.payload.paths);
       });
       if (cleanedUpRef.current) {
         unlistenDrop();

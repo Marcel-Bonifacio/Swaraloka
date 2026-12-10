@@ -3,6 +3,7 @@ import { usePathname, useRouter } from '@/lib/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import type { SummaryProcessResponse } from '@/types';
+import type { Folder } from '@/lib/meeting-organize';
 
 interface SidebarItem {
   id: string;
@@ -16,6 +17,10 @@ export interface CurrentMeeting {
   title: string;
   /** Creation time (ISO 8601) when the backend includes it in `api_get_meetings`. */
   createdAt?: string;
+  /** The folder the meeting is in; null or missing at the top level. */
+  folderId?: string | null;
+  /** Recording length in seconds, when known. */
+  durationSeconds?: number | null;
 }
 
 const COLLAPSED_STORAGE_KEY = 'swaraloka.sidebarCollapsed';
@@ -51,7 +56,7 @@ interface SidebarContextType {
   isCollapsed: boolean;
   toggleCollapse: () => void;
   meetings: CurrentMeeting[];
-  setMeetings: (meetings: CurrentMeeting[]) => void;
+  setMeetings: React.Dispatch<React.SetStateAction<CurrentMeeting[]>>;
   isMeetingActive: boolean;
   setIsMeetingActive: (active: boolean) => void;
   handleRecordingToggle: () => void;
@@ -67,6 +72,9 @@ interface SidebarContextType {
   stopSummaryPolling: (meetingId: string, processId?: string) => void;
   // Refetch meetings from backend
   refetchMeetings: () => Promise<void>;
+  /** Folders for organizing meetings, in no particular order. */
+  folders: Folder[];
+  refetchFolders: () => Promise<void>;
 
 }
 
@@ -85,6 +93,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   // Expanded by default (the meeting list is the main way to reach meetings); the choice is remembered.
   const [isCollapsed, setIsCollapsed] = useState(readCollapsedPreference);
   const [meetings, setMeetings] = useState<CurrentMeeting[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
   const [sidebarItems, setSidebarItems] = useState<SidebarItem[]>([]);
   const [isMeetingActive, setIsMeetingActive] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -106,6 +115,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
         id: meeting.id,
         title: meeting.title,
         ...(typeof meeting.created_at === 'string' ? { createdAt: meeting.created_at } : {}),
+        folderId: typeof meeting.folder_id === 'string' ? meeting.folder_id : null,
+        durationSeconds: typeof meeting.duration_seconds === 'number' ? meeting.duration_seconds : null,
       }));
       setMeetings(transformedMeetings);
     } catch (error) {
@@ -114,9 +125,18 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const fetchFolders = React.useCallback(async () => {
+    try {
+      setFolders(await invoke<Folder[]>('api_list_folders'));
+    } catch (error) {
+      console.error('Error fetching folders:', error);
+    }
+  }, []);
+
   useEffect(() => {
     fetchMeetings();
-  }, [fetchMeetings]);
+    fetchFolders();
+  }, [fetchMeetings, fetchFolders]);
 
   const baseItems: SidebarItem[] = [
     {
@@ -310,6 +330,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       startSummaryPolling,
       stopSummaryPolling,
       refetchMeetings: fetchMeetings,
+      folders,
+      refetchFolders: fetchFolders,
 
     }}>
       {children}
