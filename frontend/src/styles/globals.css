@@ -284,3 +284,50 @@
     scroll-behavior: auto !important;
   }
 }
+
+/*
+ * Printing a meeting (Export > PDF). The export is rendered into .print-export, outside the app.
+ * On screen it is hidden; when printing, only it is shown, in black on white whatever the theme.
+ */
+.print-export {
+  display: none;
+}
+
+@media print {
+  body:has(> .print-export) > :not(.print-export) {
+    display: none !important;
+  }
+
+  body:has(> .print-export) {
+    background: #fff !important;
+  }
+
+  .print-export {
+    display: block;
+    color-scheme: light;
+    color: #000;
+    background: #fff;
+    --bg: 255 255 255;
+    --subtle: 245 245 247;
+    --border: 210 210 215;
+    --ink: 0 0 0;
+    --text: 0 0 0;
+    --muted: 90 90 95;
+    --fill: rgb(0 0 0 / 0.045);
+  }
+
+  .print-export h1,
+  .print-export h2,
+  .print-export h3 {
+    break-after: avoid;
+  }
+
+  .print-export tr,
+  .print-export li {
+    break-inside: avoid;
+  }
+
+  @page {
+    margin: 18mm;
+  }
+}
