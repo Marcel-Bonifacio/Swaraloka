@@ -27,6 +27,7 @@ The name comes from Sanskrit: *swara* (voice, tone) and *loka* (world, place).
 - **Uses templates.** Templates cover a standard meeting, a daily standup, a project sync, a retrospective, a sales or client call, and a therapy session. You can edit a summary after it is written.
 - **Imports recordings.** Transcribe an existing MP4, M4A, WAV, MP3, FLAC, OGG, AAC, MKV, WebM or WMA file, or re-transcribe a meeting with another model or language.
 - **Keeps a searchable library.** Meetings live in a local SQLite database and can be searched by transcript text.
+- **Answers questions about past meetings.** Ask what was decided or who agreed to what. The answer comes from the built-in model or Ollama and cites the transcript and summary passages it used, so nothing leaves your computer.
 - **Recovers interrupted recordings.** Audio is saved in checkpoints, so a crash or power cut does not lose the meeting.
 
 ## How it works

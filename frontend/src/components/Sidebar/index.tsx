@@ -2,7 +2,19 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } 
 import { clsx } from 'clsx';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { CalendarDays, FolderPlus, ListChecks, Mic, PanelLeftClose, PanelLeftOpen, Search, Settings, Upload, X } from 'lucide-react';
+import {
+  CalendarDays,
+  FolderPlus,
+  ListChecks,
+  MessageCircleQuestion,
+  Mic,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Settings,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useRouter, usePathname } from '@/lib/navigation';
 import { useSidebar, type CurrentMeeting } from './SidebarProvider';
 import { groupMeetings, meetingTimeLabel, formatElapsed } from './groupMeetings';
@@ -662,7 +674,7 @@ export default function Sidebar() {
         </RailTooltip>
       </div>
 
-      {/* New recording and search */}
+      {/* New recording, search and Ask */}
       <div className={clsx('flex shrink-0 flex-col gap-3 pt-4', collapsed ? 'items-center px-3' : 'px-3')}>
         <RecordButton collapsed={collapsed} />
         {collapsed ? (
@@ -700,6 +712,13 @@ export default function Sidebar() {
             )}
           </div>
         )}
+        <SidebarButton
+          icon={<MessageCircleQuestion aria-hidden="true" />}
+          label="Ask"
+          collapsed={collapsed}
+          active={pathname === '/ask'}
+          onClick={() => router.push('/ask')}
+        />
       </div>
 
       {/* Meeting list (expanded only) */}
