@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 
-import { ramLabel, tierBudgetLabel, tierModelOffer, type TierInfo } from '../../src/lib/memory-tier';
+import {
+  lowMemoryNotice,
+  ramLabel,
+  tierBudgetLabel,
+  tierModelOffer,
+  type TierInfo,
+} from '../../src/lib/memory-tier';
 
 const lite: TierInfo = {
   tier: 'lite',
@@ -45,5 +51,10 @@ describe('memory tier', () => {
     expect(
       tierModelOffer(lite, { provider: 'openai', model: 'whisper-1' }, { provider: 'claude', model: 'any' }),
     ).toEqual({ speech: false, summary: false });
+  });
+
+  test('low-memory notice depends on whether a recording is running', () => {
+    expect(lowMemoryNotice({ availableMb: 400, recording: true }).description).toContain('recording');
+    expect(lowMemoryNotice({ availableMb: 400, recording: false }).description).toContain('Lite');
   });
 });

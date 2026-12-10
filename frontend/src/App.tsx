@@ -15,6 +15,7 @@ import { ConfigProvider, useConfig } from '@/contexts/ConfigContext';
 import { OnboardingProvider } from '@/contexts/OnboardingContext';
 import { loadBetaFeatures } from '@/types/betaFeatures';
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast';
+import { MemoryPressureNotice } from '@/components/shared/MemoryPressureNotice';
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider';
 import { ImportDropOverlay } from '@/components/ImportAudio/ImportDropOverlay';
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext';
@@ -305,6 +306,7 @@ export default function App() {
                       <ImportDialogProvider onOpen={handleOpenImportDialog}>
                         {/* Download progress toast provider - listens for background downloads */}
                         <DownloadProgressToastProvider />
+                        <MemoryPressureNotice />
 
                         {/* Show onboarding or main app */}
                         {!onboardingChecked ? (

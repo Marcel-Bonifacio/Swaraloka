@@ -41,6 +41,7 @@ pub mod audio;
 pub mod config;
 pub mod database;
 pub mod memory_tier;
+pub mod memory_watchdog;
 pub mod notifications;
 pub mod ollama;
 pub mod onboarding;
@@ -561,6 +562,21 @@ pub fn run() {
 
             // Load the memory tier before anything picks models or limits.
             memory_tier::init(_app.handle());
+            memory_watchdog::start(_app.handle().clone());
+
+            if memory_tier::needs_older_cpu_build() {
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                log::error!("This build needs a CPU with AVX2; this computer's CPU lacks it");
+                _app.dialog()
+                    .message(
+                        "This copy of Swaraloka needs a newer processor for transcripts and \
+                         summaries. Install the Windows version for older processors, from the \
+                         same release page.",
+                    )
+                    .title("Install the version for older processors")
+                    .kind(MessageDialogKind::Warning)
+                    .show(|_| {});
+            }
 
             log::info!("Starting application...");
 
