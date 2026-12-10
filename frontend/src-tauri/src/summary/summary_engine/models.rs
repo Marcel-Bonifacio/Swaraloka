@@ -167,14 +167,14 @@ pub struct ModelDef {
 /// Get all available built-in AI models
 /// Add new models here - the system will automatically detect and manage them
 pub fn get_available_models() -> Vec<ModelDef> {
-    vec![
+    let mut models = vec![
         // Qwen 3.5 2B - Balanced tier
         ModelDef {
             name: "qwen3.5:2b".to_string(),
             display_name: "Qwen 3.5 2B (Balanced)".to_string(),
             gguf_file: "Qwen3.5-2B-Q4_K_M.gguf".to_string(),
             template: "qwen3.5_nonthinking".to_string(),
-            download_url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf".to_string(),
+            download_url: String::new(),
             size_mb: 1221,
             context_size: 32768,
             layer_count: 24,
@@ -187,7 +187,7 @@ pub fn get_available_models() -> Vec<ModelDef> {
             display_name: "Qwen 3.5 4B (High Quality)".to_string(),
             gguf_file: "Qwen3.5-4B-Q4_K_M.gguf".to_string(),
             template: "qwen3.5_nonthinking".to_string(),
-            download_url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf".to_string(),
+            download_url: String::new(),
             size_mb: 2614,
             context_size: 32768,
             layer_count: 32,
@@ -200,7 +200,7 @@ pub fn get_available_models() -> Vec<ModelDef> {
             display_name: "Gemma 4 E4B".to_string(),
             gguf_file: "gemma-4-E4B-it-Q4_K_M.gguf".to_string(),
             template: "gemma4".to_string(),
-            download_url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf".to_string(),
+            download_url: String::new(),
             size_mb: 4747,
             context_size: 32768,
             layer_count: 42,
@@ -213,7 +213,7 @@ pub fn get_available_models() -> Vec<ModelDef> {
             display_name: "Gemma 4 E2B".to_string(),
             gguf_file: "gemma-4-E2B-it-Q4_K_M.gguf".to_string(),
             template: "gemma4".to_string(),
-            download_url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf".to_string(),
+            download_url: String::new(),
             size_mb: 2963,
             context_size: 32768,
             layer_count: 35,
@@ -226,7 +226,7 @@ pub fn get_available_models() -> Vec<ModelDef> {
             display_name: "Gemma 3 4B (Balanced)".to_string(),
             gguf_file: "gemma-3-4b-it-Q4_K_M.gguf".to_string(),
             template: "gemma3".to_string(),
-            download_url: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf".to_string(),
+            download_url: String::new(),
             size_mb: 2374,
             context_size: 32768,
             layer_count: 35,
@@ -239,14 +239,21 @@ pub fn get_available_models() -> Vec<ModelDef> {
             display_name: "Gemma 3 1B (Fast)".to_string(),
             gguf_file: "gemma-3-1b-it-Q8_0.gguf".to_string(),
             template: "gemma3".to_string(),
-            download_url: "https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q8_0.gguf".to_string(),
+            download_url: String::new(),
             size_mb: 1019,
             context_size: 32768,
             layer_count: 26,
             sampling: SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]),
             description: "Fastest model. Runs on any hardware with ~1GB RAM. Good for quick summaries.".to_string(),
         },
-    ]
+    ];
+    // Each file is downloaded from the commit pinned in `model_files`, with its checksum.
+    for model in &mut models {
+        if let Some(pinned) = crate::model_files::summary(&model.gguf_file) {
+            model.download_url = pinned.url.to_string();
+        }
+    }
+    models
 }
 
 /// Get a specific model by name
@@ -389,7 +396,7 @@ mod tests {
         assert_eq!(qwen_2b.template, "qwen3.5_nonthinking");
         assert_eq!(
             qwen_2b.download_url,
-            "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf"
+            crate::model_files::summary(&qwen_2b.gguf_file).unwrap().url
         );
         assert_eq!(qwen_2b.size_mb, 1221);
         assert_eq!(qwen_2b.context_size, 32768);
@@ -402,7 +409,7 @@ mod tests {
         assert_eq!(qwen_4b.template, "qwen3.5_nonthinking");
         assert_eq!(
             qwen_4b.download_url,
-            "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
+            crate::model_files::summary(&qwen_4b.gguf_file).unwrap().url
         );
         assert_eq!(qwen_4b.size_mb, 2614);
         assert_eq!(qwen_4b.context_size, 32768);
@@ -416,7 +423,7 @@ mod tests {
         assert_eq!(gemma_1b.gguf_file, "gemma-3-1b-it-Q8_0.gguf");
         assert_eq!(
             gemma_1b.download_url,
-            "https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q8_0.gguf"
+            crate::model_files::summary(&gemma_1b.gguf_file).unwrap().url
         );
         assert_eq!(gemma_1b.sampling, SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]));
         assert_eq!(gemma_1b.sampling.temperature, 1.0);
@@ -430,7 +437,7 @@ mod tests {
         let gemma_4b = get_model_by_name("gemma3:4b").expect("gemma 4b model should exist");
         assert_eq!(
             gemma_4b.download_url,
-            "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf"
+            crate::model_files::summary(&gemma_4b.gguf_file).unwrap().url
         );
         assert_eq!(gemma_4b.sampling, SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]));
         assert_eq!(gemma_4b.sampling.temperature, 1.0);
@@ -485,6 +492,17 @@ mod tests {
     }
 
     #[test]
+    fn every_model_has_a_pinned_file_of_its_listed_size() {
+        for model in get_available_models() {
+            let pinned = crate::model_files::summary(&model.gguf_file)
+                .unwrap_or_else(|| panic!("{} has no pinned file", model.name));
+            assert_eq!(model.download_url, pinned.url);
+            // The listed size is rounded to the nearest MiB.
+            assert!(model.size_mb.abs_diff(pinned.bytes / (1024 * 1024)) <= 1, "{}", model.name);
+        }
+    }
+
+    #[test]
     fn gemma4_models_are_registered_with_expected_metadata() {
         for (name, file, size_mb, layers) in [
             ("gemma4:e2b", "gemma-4-E2B-it-Q4_K_M.gguf", 2963, 35),
@@ -493,9 +511,8 @@ mod tests {
             let model = get_model_by_name(name).expect("gemma 4 model should exist");
             assert_eq!(model.gguf_file, file);
             assert_eq!(model.template, "gemma4");
-            assert!(model
-                .download_url
-                .ends_with(&format!("-GGUF/resolve/main/{}", file)));
+            assert!(model.download_url.ends_with(&format!("/{}", file)));
+            assert!(!model.download_url.contains("/resolve/main/"));
             assert_eq!(model.size_mb, size_mb);
             assert_eq!(model.layer_count, layers);
             assert_eq!(model.sampling.stop_tokens, vec!["<turn|>".to_string()]);

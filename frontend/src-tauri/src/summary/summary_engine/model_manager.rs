@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
-use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::fs::{self, OpenOptions};
@@ -221,52 +220,34 @@ impl ModelManager {
                 }
             }
 
-            let status = if model_path.exists() {
-                // Check if file size matches expected size (basic validation)
-                match fs::metadata(&model_path).await {
-                    Ok(metadata) => {
-                        let file_size_mb = metadata.len() / (1024 * 1024);
-
-                        // Allow 10% variance for file size check
-                        let expected_min = (model_def.size_mb as f64 * 0.9) as u64;
-                        let expected_max = (model_def.size_mb as f64 * 1.1) as u64;
-
-                        log::info!(
-                            "Model '{}': found {} MB (expected {}-{} MB)",
-                            model_def.name,
-                            file_size_mb,
-                            expected_min,
-                            expected_max
-                        );
-
-                        if file_size_mb >= expected_min && file_size_mb <= expected_max {
-                            log::info!("Model '{}': AVAILABLE", model_def.name);
-                            ModelStatus::Available
-                        } else {
-                            log::warn!(
-                                "Model '{}': CORRUPTED (size mismatch: {} MB, expected {} MB)",
-                                model_def.name,
-                                file_size_mb,
-                                model_def.size_mb
-                            );
-                            ModelStatus::Corrupted {
-                                file_size: file_size_mb,
-                                expected_min_size: expected_min,
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        log::error!(
-                            "Model '{}': Failed to read metadata: {}",
-                            model_def.name,
-                            e
-                        );
-                        ModelStatus::Error(format!("Failed to read metadata: {}", e))
+            // Available only at the exact published size; the checksum itself is checked
+            // after a download and before the model is loaded.
+            let expected = crate::model_files::summary(&model_def.gguf_file).map(|p| p.bytes);
+            let status = match fs::metadata(&model_path).await {
+                Ok(metadata) if Some(metadata.len()) == expected => {
+                    log::info!("Model '{}': AVAILABLE", model_def.name);
+                    ModelStatus::Available
+                }
+                Ok(metadata) => {
+                    log::warn!(
+                        "Model '{}': CORRUPTED (size mismatch: {} bytes, expected {:?})",
+                        model_def.name,
+                        metadata.len(),
+                        expected
+                    );
+                    ModelStatus::Corrupted {
+                        file_size: metadata.len() / (1024 * 1024),
+                        expected_min_size: expected.unwrap_or(0) / (1024 * 1024),
                     }
                 }
-            } else {
-                log::debug!("Model '{}': NOT FOUND", model_def.name);
-                ModelStatus::NotDownloaded
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    log::debug!("Model '{}': NOT FOUND", model_def.name);
+                    ModelStatus::NotDownloaded
+                }
+                Err(e) => {
+                    log::error!("Model '{}': Failed to read metadata: {}", model_def.name, e);
+                    ModelStatus::Error(format!("Failed to read metadata: {}", e))
+                }
             };
 
             let model_info = ModelInfo {
@@ -364,9 +345,11 @@ impl ModelManager {
             }
         }
 
-        // Get model definition
+        // Get model definition and its pinned file
         let model_def = get_model_by_name(model_name)
             .ok_or_else(|| anyhow!("Unknown model: {}", model_name))?;
+        let pinned = crate::model_files::summary(&model_def.gguf_file)
+            .ok_or_else(|| anyhow!("No published checksum for model: {}", model_name))?;
 
         // Add to active downloads
         {
@@ -390,68 +373,48 @@ impl ModelManager {
 
         let file_path = self.models_dir.join(&model_def.gguf_file);
 
-        // Check if model already exists and is valid (skip re-download)
-        if file_path.exists() {
-            if let Ok(metadata) = fs::metadata(&file_path).await {
-                let file_size_mb = metadata.len() / (1024 * 1024);
-                let expected_min = (model_def.size_mb as f64 * 0.9) as u64;
-                let expected_max = (model_def.size_mb as f64 * 1.1) as u64;
-
-                if file_size_mb >= expected_min && file_size_mb <= expected_max {
-                    log::info!(
-                        "Model '{}' already exists and is valid ({} MB), skipping download",
-                        model_name,
-                        file_size_mb
-                    );
-
-                    // Update status to available
-                    {
-                        let mut models = self.available_models.write().await;
-                        if let Some(model_info) = models.get_mut(model_name) {
-                            model_info.status = ModelStatus::Available;
-                        }
+        // A complete file that passes its checksum is kept; a complete file that doesn't, or
+        // one larger than the model, is deleted; a shorter one is resumed below.
+        if let Ok(metadata) = fs::metadata(&file_path).await {
+            let size = metadata.len();
+            let keep = size == pinned.bytes
+                && crate::model_files::check_before_load(&file_path, pinned.bytes, pinned.sha256)
+                    .await
+                    .map_err(|e| log::warn!("Model '{}' on disk failed its check: {}", model_name, e))
+                    .is_ok();
+            if keep {
+                log::info!("Model '{}' already exists and is valid, skipping download", model_name);
+                {
+                    let mut models = self.available_models.write().await;
+                    if let Some(model_info) = models.get_mut(model_name) {
+                        model_info.status = ModelStatus::Available;
                     }
-
-                    // Remove from active downloads
-                    {
-                        let mut active = self.active_downloads.write().await;
-                        active.remove(model_name);
-                    }
-
-                    // Report 100% progress
-                    if let Some(ref callback) = progress_callback {
-                        let total = metadata.len();
-                        callback(DownloadProgress::new(total, total, 0.0));
-                    }
-
-                    return Ok(());
-                } else if file_size_mb > expected_max {
-                    // File is LARGER than expected - possibly corrupted or wrong file
-                    // Delete and re-download in this case
-                    log::warn!(
-                        "Model '{}' exists but is too large ({} MB, expected max {} MB), deleting and re-downloading",
-                        model_name,
-                        file_size_mb,
-                        expected_max
-                    );
-                    if let Err(e) = fs::remove_file(&file_path).await {
-                        log::warn!("Failed to delete oversized model file: {}", e);
-                    }
-                } else {
-                    // File is SMALLER than expected - likely partial download
-                    // DON'T DELETE - let resume logic handle it
-                    log::info!(
-                        "Model '{}' exists but is incomplete ({} MB, expected min {} MB), will resume download",
-                        model_name,
-                        file_size_mb,
-                        expected_min
-                    );
-                    // Continue to download/resume logic below
                 }
+                {
+                    let mut active = self.active_downloads.write().await;
+                    active.remove(model_name);
+                }
+                if let Some(ref callback) = progress_callback {
+                    callback(DownloadProgress::new(size, size, 0.0));
+                }
+                return Ok(());
+            } else if size >= pinned.bytes {
+                log::warn!("Model '{}' on disk can't be used, downloading it again", model_name);
+                crate::model_files::forget(&file_path);
+                if let Err(e) = fs::remove_file(&file_path).await {
+                    log::warn!("Failed to delete model file: {}", e);
+                }
+            } else {
+                log::info!(
+                    "Model '{}' is incomplete ({} of {} bytes), will resume download",
+                    model_name,
+                    size,
+                    pinned.bytes
+                );
             }
         }
 
-        log::info!("Downloading from: {}", model_def.download_url);
+        log::info!("Downloading from: {}", pinned.url);
         log::info!("Saving to: {}", file_path.display());
 
         // Create models directory if needed
@@ -470,7 +433,7 @@ impl ModelManager {
         };
 
         // Download the file with optimized client settings
-        let client = Client::builder()
+        let client = crate::model_files::builder()
             .tcp_nodelay(true) // Disable Nagle's algorithm for faster streaming
             .pool_max_idle_per_host(1) // Keep connection alive
             .timeout(Duration::from_secs(3600)) // 1 hour timeout for large files
@@ -479,7 +442,7 @@ impl ModelManager {
             .map_err(|e| anyhow!("Failed to create HTTP client: {}", e))?;
 
         // Build request with Range header if resuming
-        let mut request = client.get(&model_def.download_url);
+        let mut request = client.get(pinned.url);
         if existing_size > 0 {
             log::info!(
                 "Resuming download from byte {} ({:.1} MB)",
@@ -647,6 +610,18 @@ impl ModelManager {
                 }
             };
             let chunk_len = chunk.len() as u64;
+            if downloaded + chunk_len > pinned.bytes {
+                drop(writer);
+                let _ = fs::remove_file(&file_path).await;
+                let mut active = self.active_downloads.write().await;
+                active.remove(model_name);
+                let message = "The download was larger than this model should be";
+                let mut models = self.available_models.write().await;
+                if let Some(model_info) = models.get_mut(model_name) {
+                    model_info.status = ModelStatus::Error(message.to_string());
+                }
+                return Err(anyhow!(message));
+            }
             writer
                 .write_all(&chunk)
                 .await
@@ -730,7 +705,13 @@ impl ModelManager {
         // Small delay to ensure UI receives 100% event
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-        if let Err(e) = self.validate_gguf_file(&file_path).await {
+        let checked = match self.validate_gguf_file(&file_path).await {
+            Ok(()) => crate::model_files::verify_async(file_path.clone(), pinned.bytes, pinned.sha256)
+                .await
+                .map_err(|e| anyhow!(e)),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = checked {
             log::error!("Downloaded file failed validation: {}", e);
 
             // Clean up invalid file
@@ -829,6 +810,7 @@ impl ModelManager {
         let file_path = self.models_dir.join(&model_def.gguf_file);
 
         if file_path.exists() {
+            crate::model_files::forget(&file_path);
             fs::remove_file(&file_path).await?;
             log::info!("Deleted model file: {}", file_path.display());
         }

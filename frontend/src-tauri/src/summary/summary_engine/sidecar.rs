@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::{Mutex, RwLock};
 
@@ -16,6 +16,51 @@ use tokio::sync::{Mutex, RwLock};
 use std::os::windows::process::CommandExt;
 
 use super::models;
+
+/// The target this app was built for, as in the staged sidecar's file name.
+const TARGET_TRIPLE: &str = {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { "x86_64-unknown-linux-gnu" }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    { "aarch64-unknown-linux-gnu" }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    { "x86_64-apple-darwin" }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    { "aarch64-apple-darwin" }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    { "x86_64-pc-windows-msvc" }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    { "aarch64-pc-windows-msvc" }
+    #[cfg(not(any(
+        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "windows", any(target_arch = "x86_64", target_arch = "aarch64"))
+    )))]
+    { "unknown" }
+};
+
+/// Environment the helper keeps; everything else is cleared, so variables such as
+/// `DYLD_INSERT_LIBRARIES`, `LD_PRELOAD` or `GGML_*` set for the app never reach it.
+#[cfg(windows)]
+const PASSED_ENV: &[&str] = &[
+    "SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "PATH", "PATHEXT",
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "LOCALAPPDATA", "APPDATA",
+    "USERPROFILE", "CUDA_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES",
+];
+#[cfg(target_os = "macos")]
+const PASSED_ENV: &[&str] = &["HOME", "TMPDIR", "LANG", "LC_ALL"];
+// AppImage puts its bundled libraries on LD_LIBRARY_PATH; the Vulkan loader finds drivers
+// through XDG paths and VK_*; the rest choose the GPU on laptops with two.
+#[cfg(all(unix, not(target_os = "macos")))]
+const PASSED_ENV: &[&str] = &[
+    "HOME", "TMPDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "XDG_RUNTIME_DIR",
+    "XDG_CACHE_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "VK_ICD_FILENAMES",
+    "VK_DRIVER_FILES", "DRI_PRIME", "MESA_VK_DEVICE_SELECT", "__NV_PRIME_RENDER_OFFLOAD",
+    "__GLX_VENDOR_LIBRARY_NAME", "CUDA_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES",
+];
+
+/// Longest reply line read from the helper. A longer one means the helper is broken.
+const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
 // ============================================================================
 // Sidecar State Management
@@ -104,158 +149,57 @@ impl SidecarManager {
         })
     }
 
-    /// Resolve the path to llama-helper binary
+    /// The helper's file names: a bundled sidecar loses its target triple, a staged one in
+    /// `binaries/` keeps it.
+    fn helper_names() -> [String; 2] {
+        let exe = if cfg!(windows) { ".exe" } else { "" };
+        [
+            format!("llama-helper{exe}"),
+            format!("llama-helper-{}{exe}", TARGET_TRIPLE),
+        ]
+    }
+
+    /// The llama-helper that ships with the app: next to the app's own executable, nowhere
+    /// else. Debug builds may also use `SWARALOKA_LLAMA_HELPER` or the workspace build.
     fn resolve_helper_binary() -> Result<PathBuf> {
-        // 1. Check environment variable (dev mode or manual override)
-        if let Ok(env_path) = std::env::var("SWARALOKA_LLAMA_HELPER") {
-            if !env_path.is_empty() {
-                let path = PathBuf::from(env_path);
-                if path.exists() {
-                    log::info!("Using llama-helper from SWARALOKA_LLAMA_HELPER: {}", path.display());
-                    return Ok(path);
-                }
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("SWARALOKA_LLAMA_HELPER").map(PathBuf::from) {
+            if path.is_file() {
+                log::info!("Using llama-helper from SWARALOKA_LLAMA_HELPER: {}", path.display());
+                return Ok(path);
             }
         }
 
-        // In production, Tauri bundles the binary with target triple suffix
-        // 2. Check relative to current executable (most reliable for AppImage/bundled apps)
-        if let Ok(exe_path) = std::env::current_exe() {
-            if let Some(exe_dir) = exe_path.parent() {
-                log::info!("Searching for llama-helper relative to executable: {}", exe_dir.display());
-                
-                // Get the target triple (same logic as before)
-                let target_triple = std::env::var("TARGET")
-                    .unwrap_or_else(|_| {
-                        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-                        { "x86_64-unknown-linux-gnu".to_string() }
-                        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-                        { "aarch64-unknown-linux-gnu".to_string() }
-                        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-                        { "x86_64-apple-darwin".to_string() }
-                        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                        { "aarch64-apple-darwin".to_string() }
-                        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-                        { "x86_64-pc-windows-msvc".to_string() }
-                        #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-                        { "aarch64-pc-windows-msvc".to_string() }
-                        #[cfg(not(any(
-                            all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
-                            all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")),
-                            all(target_os = "windows", any(target_arch = "x86_64", target_arch = "aarch64"))
-                        )))]
-                        { "unknown".to_string() }
-                    });
+        let exe_dir = std::env::current_exe()
+            .context("Couldn't find the app's own folder")?
+            .parent()
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow!("Couldn't find the app's own folder"))?;
+        for name in Self::helper_names() {
+            let candidate = exe_dir.join(name);
+            if candidate.is_file() {
+                log::info!("Using the bundled llama-helper");
+                return Ok(candidate);
+            }
+        }
 
-                let binary_name = if cfg!(windows) {
-                    format!("llama-helper-{}.exe", target_triple)
-                } else {
-                    format!("llama-helper-{}", target_triple)
-                };
-
-                // Try exact match in exe dir
-                let bundled = exe_dir.join(&binary_name);
-                if bundled.exists() {
-                    log::info!("Found exact match next to executable: {}", bundled.display());
-                    return Ok(bundled);
-                }
-
-                // Fuzzy match in exe dir
-                log::info!("Attempting fuzzy match in exe dir: {}", exe_dir.display());
-                if let Ok(entries) = std::fs::read_dir(exe_dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                            if name.starts_with("llama-helper") && !name.ends_with(".d") {
-                                log::info!("Found fuzzy match next to executable: {}", path.display());
-                                return Ok(path);
-                            }
-                        }
+        #[cfg(debug_assertions)]
+        {
+            // Workspace root, two levels above frontend/src-tauri.
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+            for profile in ["release", "debug"] {
+                for name in ["llama-helper", "llama-helper.exe"] {
+                    let candidate = root.join("target").join(profile).join(name);
+                    if candidate.is_file() {
+                        log::info!("Using dev llama-helper: {}", candidate.display());
+                        return Ok(candidate);
                     }
-                }
-            }
-        }
-
-        // 3. Check bundled resources (RESOURCE_DIR) - Fallback
-        if let Ok(resource_dir) = std::env::var("RESOURCE_DIR") {
-            log::info!("Searching for llama-helper in RESOURCE_DIR: {}", resource_dir);
-            let resource_path = PathBuf::from(&resource_dir);
-             // Get the target triple again (or we could have shared it, but code duplication is safer for this tool usage)
-            let target_triple = std::env::var("TARGET")
-                .unwrap_or_else(|_| {
-                     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-                    { "x86_64-unknown-linux-gnu".to_string() }
-                    // ... (abbreviated for brevity in thought, but must be full in tool)
-                     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-                    { "aarch64-unknown-linux-gnu".to_string() }
-                    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-                    { "x86_64-apple-darwin".to_string() }
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    { "aarch64-apple-darwin".to_string() }
-                    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-                    { "x86_64-pc-windows-msvc".to_string() }
-                    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-                    { "aarch64-pc-windows-msvc".to_string() }
-                    #[cfg(not(any(
-                        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
-                        all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")),
-                        all(target_os = "windows", any(target_arch = "x86_64", target_arch = "aarch64"))
-                    )))]
-                    { "unknown".to_string() }
-                });
-
-            let binary_name = if cfg!(windows) {
-                format!("llama-helper-{}.exe", target_triple)
-            } else {
-                format!("llama-helper-{}", target_triple)
-            };
-
-            let bundled = resource_path.join(&binary_name);
-            if bundled.exists() {
-                log::info!("Found exact match in RESOURCE_DIR: {}", bundled.display());
-                return Ok(bundled);
-            }
-
-            // Fuzzy match in RESOURCE_DIR
-            if let Ok(entries) = std::fs::read_dir(&resource_path) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        if name.starts_with("llama-helper") && !name.ends_with(".d") {
-                            log::info!("Found fuzzy match in RESOURCE_DIR: {}", path.display());
-                            return Ok(path);
-                        }
-                    }
-                }
-            }
-        } else {
-            log::warn!("RESOURCE_DIR environment variable not set");
-        }
-
-        // 3. Fallback for dev: try relative paths from workspace (no target triple in dev builds)
-        if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
-            let project_root = PathBuf::from(&manifest_dir)
-                .parent()
-                .and_then(|p| p.parent())
-                .ok_or_else(|| anyhow!("Failed to determine project root"))?
-                .to_path_buf();
-
-            let candidates = vec![
-                project_root.join("target/release/llama-helper"),
-                project_root.join("target/debug/llama-helper"),
-                project_root.join("target/release/llama-helper.exe"),
-                project_root.join("target/debug/llama-helper.exe"),
-            ];
-
-            for candidate in candidates {
-                if candidate.exists() {
-                    log::info!("Using dev llama-helper: {}", candidate.display());
-                    return Ok(candidate);
                 }
             }
         }
 
         Err(anyhow!(
-            "llama-helper binary not found. Build with 'cd llama-helper && cargo build --release' or set SWARALOKA_LLAMA_HELPER env var."
+            "The summary helper (llama-helper) is missing from the app. Reinstall Swaraloka, or for a dev build run 'cargo build -p llama-helper'."
         ))
     }
 
@@ -283,19 +227,32 @@ impl SidecarManager {
         log::info!("Spawning llama-helper sidecar");
         log::info!("Model path: {}", model_path.display());
 
+        // Lower priority through nice, by its full path so PATH can't pick another program.
         #[cfg(unix)]
-        let mut command = tokio::process::Command::new("nice");
-        
+        let nice = std::path::Path::new("/usr/bin/nice");
+        #[cfg(unix)]
+        let mut command = if nice.is_file() {
+            let mut command = tokio::process::Command::new(nice);
+            command.arg("-n").arg("10").arg(&self.helper_binary_path);
+            command
+        } else {
+            tokio::process::Command::new(&self.helper_binary_path)
+        };
+
         #[cfg(not(unix))]
         let mut command = tokio::process::Command::new(&self.helper_binary_path);
 
-        #[cfg(unix)]
-        command.arg("-n").arg("10").arg(&self.helper_binary_path);
-
+        command.env_clear();
+        for key in PASSED_ENV {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit()) // Log stderr to main process
+            .kill_on_drop(true)
             .env("LLAMA_IDLE_TIMEOUT", self.idle_timeout_secs.to_string());
 
         #[cfg(target_os = "windows")]
@@ -397,13 +354,19 @@ impl SidecarManager {
             .ok_or_else(|| anyhow!("Sidecar not running"))?;
 
         let mut line = String::new();
-        reader
-            .read_line(&mut line)
-            .await
-            .context("Failed to read response from stdout")?;
+        if let Err(e) = (&mut *reader).take(MAX_RESPONSE_BYTES).read_line(&mut line).await {
+            // Part of the reply may still be in the pipe: restart the helper before next use.
+            self.is_healthy.store(false, Ordering::SeqCst);
+            return Err(anyhow!(e).context("Failed to read response from stdout"));
+        }
 
         if line.is_empty() {
             return Err(anyhow!("Sidecar closed stdout (process may have crashed)"));
+        }
+        if !line.ends_with('\n') && line.len() as u64 >= MAX_RESPONSE_BYTES {
+            // The rest of the line is still in the pipe: restart the helper before next use.
+            self.is_healthy.store(false, Ordering::SeqCst);
+            return Err(anyhow!("The summary helper sent a reply larger than 8 MiB"));
         }
 
         Ok(line.trim().to_string())

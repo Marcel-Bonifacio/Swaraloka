@@ -262,6 +262,9 @@ pub async fn start_import<R: Runtime>(
 ) -> Result<ImportResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
+    // Wait for an idle unload that checked for jobs before the flag above was set, so the
+    // model check below sees what it left (see `speech_idle::release_idle_speech_model`).
+    drop(super::common::acquire_engine_lifecycle_lock().await);
 
     // Reset cancellation flag
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
