@@ -45,6 +45,7 @@ graph TD
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
 *   **Summary templates:** A template lists the sections a summary is written in. Built-in templates ship with the app; people make and edit their own in Settings > Summary, saved as JSON in the app data folder (see the [templates README](../frontend/src-tauri/templates/README.md)). Template ids become file names, so they are limited to ASCII letters, digits, `_` and `-`.
 *   **Action items:** [action_items/](../frontend/src-tauri/src/action_items/) reads tasks from the action section of each summary ("Action items", "Next steps", "Follow-ups", "Tasks"): table rows and list items, with owner and due date when given. No model runs for this. Items are read again only when a summary changes; ticked or edited items are kept, and removed ones stay removed. Items can also be added by hand. The Action items page lists them across meetings.
+*   **Command line and MCP server:** [swaraloka-cli/](../swaraloka-cli/) is a separate program that opens the app's database for reading only. It lists and searches meetings, prints summaries, transcripts and action items, and serves the same as MCP tools over standard input and output. See [CLI.md](CLI.md).
 
 ## Frontend and Native Communication
 
