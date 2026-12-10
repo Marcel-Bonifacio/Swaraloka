@@ -48,6 +48,7 @@ pub mod folders;
 pub mod meeting_detection;
 pub mod meeting_paths;
 pub mod memory_tier;
+pub mod model_files;
 pub mod memory_watchdog;
 pub mod notifications;
 pub mod ollama;

@@ -171,6 +171,13 @@ pub async fn generate_with_builtin(
         global_manager.clone().unwrap()
     };
 
+    // The file must match its published checksum before the helper loads it.
+    let pinned = crate::model_files::summary(&model_def.gguf_file)
+        .ok_or_else(|| anyhow!("No published checksum for model: {}", model_name))?;
+    crate::model_files::check_before_load(&model_path, pinned.bytes, pinned.sha256)
+        .await
+        .map_err(|e| anyhow!(e))?;
+
     // Ensure sidecar is running with this model
     manager.ensure_running(model_path.clone()).await?;
 

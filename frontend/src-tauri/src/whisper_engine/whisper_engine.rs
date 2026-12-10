@@ -9,7 +9,6 @@ use tokio_util::sync::CancellationToken;
 use whisper_rs::{WhisperContext, WhisperContextParameters, FullParams, SamplingStrategy};
 use serde::{Serialize, Deserialize};
 use anyhow::{Result, anyhow};
-use reqwest::Client;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use crate::config::WHISPER_MODEL_CATALOG;
@@ -74,6 +73,9 @@ pub struct WhisperEngine {
     active_downloads: Arc<Mutex<HashMap<String, Arc<ActiveDownload>>>>,
     #[cfg(test)]
     download_state_test_hook: std::sync::Mutex<Option<Arc<DownloadStateTestHook>>>,
+    /// Size and hash tests use for their fake model files instead of the pinned ones.
+    #[cfg(test)]
+    test_pinned: std::sync::Mutex<Option<(u64, &'static str)>>,
 }
 
 impl WhisperEngine {
@@ -180,6 +182,8 @@ impl WhisperEngine {
             active_downloads: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
             download_state_test_hook: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            test_pinned: std::sync::Mutex::new(None),
         };
         
         Ok(engine)
@@ -193,6 +197,15 @@ impl WhisperEngine {
             .clone()
     }
     
+    /// The exact size and SHA-256 a model file must have (see `model_files`).
+    fn expected(&self, model_name: &str) -> Option<(u64, &'static str)> {
+        #[cfg(test)]
+        if let Some(pinned) = *self.test_pinned.lock().unwrap() {
+            return Some(pinned);
+        }
+        crate::model_files::whisper(model_name).map(|p| (p.bytes, p.sha256))
+    }
+
     pub async fn discover_models(&self) -> Result<Vec<ModelInfo>> {
         let models_dir = &self.models_dir;
         let mut models = Vec::new();
@@ -201,44 +214,37 @@ impl WhisperEngine {
 
         for &(name, filename, size_mb, accuracy, speed, description) in model_configs {
             let model_path = models_dir.join(filename);
-            let status = if model_path.exists() {
-                // Check if file size is reasonable (at least 1MB for a valid model)
-                match std::fs::metadata(&model_path) {
-                    Ok(metadata) => {
-                        let file_size_bytes = metadata.len();
-                        let file_size_mb = file_size_bytes / (1024 * 1024);
-                        let expected_min_size_mb = (size_mb as f64 * 0.9) as u64; // Allow 90% of expected size as minimum for more accurate corruption detection
-
-                        if file_size_mb >= expected_min_size_mb && file_size_mb > 1 {
-                            // File size looks good, but let's also check if it's a valid GGML file
-                            match self.validate_model_file(&model_path).await {
-                                Ok(_) => ModelStatus::Available,
-                                Err(_) => {
-                                    log::warn!("Model file {} has correct size but appears corrupted (failed validation)",
-                                             filename);
-                                    ModelStatus::Corrupted {
-                                        file_size: file_size_bytes,
-                                        expected_min_size: (expected_min_size_mb * 1024 * 1024) as u64
-                                    }
-                                }
-                            }
-                        } else if file_size_mb > 0 {
-                            log::warn!("Model file {} exists but is corrupted ({} MB, expected ~{} MB)",
-                                     filename, file_size_mb, size_mb);
+            // Available only at the exact published size with a model header; the checksum
+            // itself is checked after a download and before a load.
+            let expected_bytes = self.expected(name).map(|(bytes, _)| bytes);
+            let status = match std::fs::metadata(&model_path) {
+                Ok(metadata) if Some(metadata.len()) == expected_bytes => {
+                    match self.validate_model_file(&model_path).await {
+                        Ok(_) => ModelStatus::Available,
+                        Err(_) => {
+                            log::warn!("Model file {} has the right size but no model header", filename);
                             ModelStatus::Corrupted {
-                                file_size: file_size_bytes,
-                                expected_min_size: (expected_min_size_mb * 1024 * 1024) as u64
+                                file_size: metadata.len(),
+                                expected_min_size: metadata.len(),
                             }
-                        } else {
-                            ModelStatus::Missing
                         }
                     }
-                    Err(_) => ModelStatus::Missing
                 }
-            } else {
-                ModelStatus::Missing
+                Ok(metadata) if metadata.len() >= 1024 * 1024 => {
+                    log::warn!(
+                        "Model file {} is {} bytes, expected {:?}",
+                        filename,
+                        metadata.len(),
+                        expected_bytes
+                    );
+                    ModelStatus::Corrupted {
+                        file_size: metadata.len(),
+                        expected_min_size: expected_bytes.unwrap_or(0),
+                    }
+                }
+                _ => ModelStatus::Missing,
             };
-            
+
             let model_info = ModelInfo {
                 name: name.to_string(),
                 path: model_path,
@@ -280,6 +286,23 @@ impl WhisperEngine {
     }
     
     pub async fn load_model(&self, model_name: &str) -> Result<()> {
+        // The file must match its published checksum before whisper.cpp reads it. Checked
+        // without holding the model list, since a first check hashes the whole file.
+        let path = self
+            .available_models
+            .read()
+            .await
+            .get(model_name)
+            .filter(|m| matches!(m.status, ModelStatus::Available))
+            .map(|m| m.path.clone());
+        if let (Some(path), Some((bytes, sha256))) = (path, self.expected(model_name)) {
+            if path.exists() {
+                crate::model_files::check_before_load(&path, bytes, sha256)
+                    .await
+                    .map_err(|e| anyhow!(e))?;
+            }
+        }
+
         let models = self.available_models.read().await;
         let model_info = models.get(model_name)
             .ok_or_else(|| anyhow!("Model {} not found", model_name))?;
@@ -787,6 +810,7 @@ impl WhisperEngine {
         };
 
         let model_info = model_info.ok_or_else(|| anyhow!("Model '{}' not found", model_name))?;
+        crate::model_files::forget(&model_info.path);
 
         // Check if model is corrupted before allowing deletion
         log::info!("Model '{}' has status: {:?}", model_name, model_info.status);
@@ -882,19 +906,16 @@ impl WhisperEngine {
             result = self.validate_model_file(file_path).await;
 
             if result.is_ok() {
-                let expected_min_size = WHISPER_MODEL_CATALOG
-                    .iter()
-                    .find(|model| model.0 == model_name)
-                    .map(|model| ((model.2 as f64 * 0.9) as u64) * 1024 * 1024);
-
-                result = match expected_min_size {
-                    Some(expected_min_size) => match fs::metadata(file_path).await {
-                        Ok(metadata) if metadata.len() >= expected_min_size => Ok(()),
-                        Ok(metadata) => Err(anyhow!(
-                            "Downloaded model file is too small: {} bytes (expected at least {} bytes)",
+                result = match self.expected(model_name) {
+                    Some((bytes, sha256)) => match fs::metadata(file_path).await {
+                        Ok(metadata) if metadata.len() < bytes => Err(anyhow!(
+                            "Downloaded model file is too small: {} bytes (expected {} bytes)",
                             metadata.len(),
-                            expected_min_size
+                            bytes
                         )),
+                        Ok(_) => crate::model_files::verify_async(file_path.clone(), bytes, sha256)
+                            .await
+                            .map_err(|e| anyhow!(e)),
                         Err(e) => Err(anyhow!(
                             "Failed to read downloaded model file metadata: {}",
                             e
@@ -986,21 +1007,10 @@ impl WhisperEngine {
     pub async fn download_model(&self, model_name: &str, progress_callback: Option<Box<dyn Fn(u8) + Send>>) -> Result<()> {
         log::info!("Starting download for model: {}", model_name);
 
-        let model_url = match model_name {
-            "tiny" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
-            "base" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
-            "small" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
-            "medium" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
-            "large-v3-turbo" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
-            "large-v3" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
-            "tiny-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin",
-            "base-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
-            "small-q5_1" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
-            "medium-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin",
-            "large-v3-turbo-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-            "large-v3-q5_0" => "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin",
-            _ => return Err(anyhow!("Unsupported model: {}", model_name)),
-        };
+        // Pinned to one commit; the file is checked against its SHA-256 when it arrives.
+        let model_url = crate::model_files::whisper(model_name)
+            .ok_or_else(|| anyhow!("Unsupported model: {}", model_name))?
+            .url;
 
         self.download_model_from_url(model_name, model_url, progress_callback).await
     }
@@ -1053,10 +1063,9 @@ impl WhisperEngine {
             }
         }
 
-        let client = Client::builder()
-            .user_agent(concat!("Swaraloka/", env!("CARGO_PKG_VERSION")))
-            .build()
+        let client = crate::model_files::client()
             .map_err(|e| anyhow!("Failed to create download client: {}", e))?;
+        let size_limit = self.expected(model_name).map(|(bytes, _)| bytes);
         let response = tokio::select! {
             biased;
             _ = active_download.cancellation.cancelled() => return Err(DownloadCancelled.into()),
@@ -1099,6 +1108,9 @@ impl WhisperEngine {
             }
 
             let chunk = chunk_result.map_err(|e| anyhow!("Failed to read chunk: {}", e))?;
+            if size_limit.is_some_and(|limit| downloaded + chunk.len() as u64 > limit) {
+                return Err(anyhow!("The download was larger than this model should be"));
+            }
             file.write_all(&chunk)
                 .await
                 .map_err(|e| anyhow!("Failed to write chunk to file: {}", e))?;
@@ -1192,6 +1204,12 @@ mod tests {
     use tokio::sync::oneshot;
     use tokio::time::{timeout, Duration};
 
+    /// Makes the engine expect this fake file's size and checksum for every model.
+    fn pin_test_file(engine: &WhisperEngine, path: &std::path::Path) {
+        let (bytes, sha256) = crate::model_files::sha256_file(path).unwrap();
+        *engine.test_pinned.lock().unwrap() = Some((bytes, Box::leak(sha256.into_boxed_str())));
+    }
+
     fn tiny_model(models: &[ModelInfo]) -> &ModelInfo {
         models
             .iter()
@@ -1271,6 +1289,7 @@ mod tests {
             .unwrap()
             .set_len(68 * 1024 * 1024)
             .unwrap();
+        pin_test_file(&engine, &model_path);
 
         engine.discover_models().await.unwrap();
         let active_download = engine.reserve_active_download("tiny").await.unwrap();
@@ -1462,6 +1481,7 @@ mod tests {
             .unwrap()
             .set_len(68 * 1024 * 1024)
             .unwrap();
+        pin_test_file(&engine, &model_path);
 
         engine.discover_models().await.unwrap();
         let active_download = engine.reserve_active_download("tiny").await.unwrap();
