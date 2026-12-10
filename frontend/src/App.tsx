@@ -306,7 +306,6 @@ export default function App() {
                       <ImportDialogProvider onOpen={handleOpenImportDialog}>
                         {/* Download progress toast provider - listens for background downloads */}
                         <DownloadProgressToastProvider />
-                        <MeetingDetectionPrompt />
 
                         {/* Show onboarding or main app */}
                         {!onboardingChecked ? (
@@ -319,6 +318,7 @@ export default function App() {
                           // Inset layout: the sidebar sits on the grey canvas; MainContent renders the
                           // routed page inside one rounded --bg panel inset 8px from the window edges.
                           <div className="flex h-full min-h-0 overflow-hidden bg-canvas text-text">
+                            <MeetingDetectionPrompt />
                             <Sidebar />
                             <MainContent>
                               <Routes />

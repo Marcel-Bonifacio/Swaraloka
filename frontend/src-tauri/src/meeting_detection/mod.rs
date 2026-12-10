@@ -42,11 +42,26 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
             set_enabled(preferences.detect_meetings);
         }
         let mut detector = Detector::default();
+        // No offers before first-run setup is finished.
+        let mut onboarded = false;
+        let mut waited: u32 = 0;
         let mut ticks = tokio::time::interval(CHECK_EVERY);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
-            if !ENABLED.load(Ordering::Relaxed) {
+            if !onboarded {
+                // Checked about once a minute until first-run setup is done, then never again.
+                let check = waited == 0;
+                waited = (waited + 1) % 15;
+                if !check {
+                    continue;
+                }
+                onboarded = matches!(
+                    crate::onboarding::load_onboarding_status(&app).await,
+                    Ok(status) if status.completed
+                );
+            }
+            if !onboarded || !ENABLED.load(Ordering::Relaxed) {
                 detector = Detector::default();
                 continue;
             }

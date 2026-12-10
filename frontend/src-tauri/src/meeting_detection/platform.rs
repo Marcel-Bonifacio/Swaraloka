@@ -42,7 +42,15 @@ pub fn mic_users() -> Vec<MicUser> {
 pub fn mic_users() -> Vec<MicUser> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = std::process::Command::new("reg")
+    // reg.exe from the system folder, not whatever comes first on the search path.
+    let reg = std::env::var_os("SystemRoot")
+        .map(|root| {
+            std::path::PathBuf::from(root)
+                .join("System32")
+                .join("reg.exe")
+        })
+        .unwrap_or_else(|| std::path::PathBuf::from("reg.exe"));
+    let output = std::process::Command::new(reg)
         .args([
             "query",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
