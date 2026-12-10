@@ -1,6 +1,6 @@
 # Memory Benchmarks
 
-Two tools check that each [memory tier](architecture.md#memory-tiers) stays near its target: a benchmark that measures the tier's models on a test recording, and a memory log the app keeps on every computer.
+Three tools check that each [memory tier](architecture.md#memory-tiers) stays near its target: a benchmark that measures the tier's models on a test recording, a gate that fails when a tier goes over, and a memory log the app keeps on every computer.
 
 ## The benchmark
 
@@ -42,15 +42,36 @@ target/release/memory-bench script --minutes 63 > meeting.txt
 say -r 150 -f meeting.txt -o meeting.wav --file-format=WAVE --data-format=LEI16@16000
 ```
 
-Then, for each tier (`lite`, `standard` or `max`):
+Then run every tier (`--tier all`), or one with `--tier lite`, `standard` or `max`:
 
 ```bash
-target/release/memory-bench run --tier lite --models /path/to/models --helper target/release/llama-helper --audio meeting.wav --out bench-out
+target/release/memory-bench run --tier all --models /path/to/models --helper target/release/llama-helper --audio meeting.wav --out bench-out
 ```
 
-It prints a summary and writes `memory-<tier>.json`, the transcript and the helper's log to the `--out` folder. `--transcript file.txt` in place of `--audio` skips the speech phase.
+Each tier runs in a process of its own, so one tier's leftover memory does not count against the next. For each tier it prints a summary and writes `memory-<tier>.json`, the transcript and the helper's log to the `--out` folder. `--transcript file.txt` in place of `--audio` skips the speech phase. That is useful for trying summary changes, but the gate does not accept such results. An hour of audio takes about 40 minutes for all three tiers on an Apple M5.
 
 The tiers' models and limits in [tiers.rs](../memory-bench/src/tiers.rs), and the prompts and chunking in [summary.rs](../memory-bench/src/summary.rs), are copies of the app's; change them with the app.
+
+## The memory gate
+
+`memory-bench gate` reads the results in a folder and fails (exit status 1) when a tier does not fit:
+
+```bash
+target/release/memory-bench gate --results bench-out
+```
+
+For each tier it checks:
+
+- **The target.** The higher of the two phases, plus 300 MB set aside for the app's own process, must fit the tier's target. The 300 MB is an estimate until the memory log reports the app's real figure; change it with `--app-allowance-mb`.
+- **Growth.** When the results come from the same computer as the recorded baseline ([baseline.json](../memory-bench/baseline.json): same processor, RAM and platform), neither phase may use more than 10% over the baseline (`--tolerance-percent`). Results from another computer are checked against the targets only, since memory use differs between machines.
+
+Run the gate before merging a change that affects memory: models or their settings, the audio pipeline, transcription, summary prompts or chunking, the tier limits, or `llama-helper`. A pull request that does so should include the gate's output. When a change is meant to use more memory and still fits the targets, record new figures and commit the new baseline with it:
+
+```bash
+target/release/memory-bench gate --results bench-out --update-baseline
+```
+
+GitHub's hosted CI machines cannot run the models, so the gate is run by hand.
 
 ## The memory log
 
@@ -83,7 +104,7 @@ Measured on 10 December 2026 on a MacBook with an Apple M5 and 32 GB of RAM (mac
 
 Every tier stays under its target without the app itself. What the numbers say:
 
-- **Lite has about 320 MB to spare** for the app's own process (window bridge, database, audio capture) during a summary. The memory log on an 8 GB machine will show whether that is enough.
+- **Lite has about 320 MB to spare** for the app's own process. With the gate's 300 MB estimate for the app, it passes by about 20 MB. Lite's peak is during a summary. The memory log on an 8 GB machine will show whether that is enough.
 - **Parakeet is Standard's largest speech cost**, at about 1.65 GB, three times Whisper small. It runs on the CPU, so it uses no GPU memory.
 - **Unloading a speech model does not give all its memory back.** The process stays 130 to 640 MB above where it started (most after Parakeet), and that memory is still counted while the summary runs. It is likely freed memory the allocator keeps for reuse, not a model left loaded, but it has not been traced.
 - **Max has a lot of room.** Its peak is the 4B summary model with a 16K context, about 3.1 GB, well under 8 GB.

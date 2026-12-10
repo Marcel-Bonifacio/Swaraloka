@@ -162,7 +162,7 @@ Recording, import and re-transcription each unload the speech model when they fi
 
 Windows releases come in two builds: the standard one needs AVX2, and one for older CPUs uses no AVX at all (see [building](BUILDING.md#windows-distribution-builds)). The standard build asks people whose CPU lacks AVX2 to install the other one.
 
-[memory_report.rs](../frontend/src-tauri/src/memory_report.rs) writes the most memory the app and its summary helper used during each recording, import or re-transcription, and built-in summary to `memory-log.jsonl` in the log folder. [memory-bench](../memory-bench/) measures each tier's models on a test recording. Both, and the first results, are described in [memory benchmarks](memory-benchmarks.md).
+[memory_report.rs](../frontend/src-tauri/src/memory_report.rs) writes the most memory the app and its summary helper used during each recording, import or re-transcription, and built-in summary to `memory-log.jsonl` in the log folder. [memory-bench](../memory-bench/) measures each tier's models on a test recording, and its gate fails when a tier goes over its target or grows past the recorded baseline. All three, and the first results, are described in [memory benchmarks](memory-benchmarks.md).
 
 ## Privacy
 

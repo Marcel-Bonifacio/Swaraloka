@@ -32,3 +32,4 @@ Explain what differs if a related PR exists. Do not create an issue just to fill
 - [ ] I reviewed and understand the submitted changes.
 - [ ] This PR follows the [contribution guide](https://github.com/Marcel-Bonifacio/Swaraloka/blob/main/CONTRIBUTING.md) and targets `devtest`.
 - [ ] Related documentation is updated, or I explained why none is needed.
+- [ ] If this changes models, the audio pipeline, transcription, summaries or `llama-helper`, I ran the [memory gate](https://github.com/Marcel-Bonifacio/Swaraloka/blob/main/docs/memory-benchmarks.md#the-memory-gate) and included its output, or explained why not.

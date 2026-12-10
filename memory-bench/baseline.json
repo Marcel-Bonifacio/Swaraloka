@@ -1,0 +1,26 @@
+{
+  "machine": {
+    "os": "macos",
+    "arch": "aarch64",
+    "cpu": "Apple M5",
+    "ram_gb": 32.0
+  },
+  "measured": "2026-12-10",
+  "tiers": {
+    "lite": {
+      "target_mb": 2000.0,
+      "speech_mb": 510.75,
+      "summary_mb": 1678.578125
+    },
+    "max": {
+      "target_mb": 8000.0,
+      "speech_mb": 834.265625,
+      "summary_mb": 3102.015625
+    },
+    "standard": {
+      "target_mb": 4000.0,
+      "speech_mb": 1687.390625,
+      "summary_mb": 3295.015625
+    }
+  }
+}
