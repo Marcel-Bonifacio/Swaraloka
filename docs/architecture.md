@@ -41,6 +41,7 @@ graph TD
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper or Parakeet) to transcribe the captured audio. It can be accelerated with a GPU.
 *   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
+*   **Meeting Detection:** [meeting_detection/](../frontend/src-tauri/src/meeting_detection/) checks every few seconds which other apps have the microphone open (Core Audio's process list on macOS 14+, the privacy consent store on Windows, `pactl` on Linux). When one holds it for two checks in a row and nothing is recording, it emits `meeting-detected`; the window offers to record, and a system notification does the same when the window is in the background. It never reads audio.
 
 ## Frontend and Native Communication
 

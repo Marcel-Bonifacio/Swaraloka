@@ -189,6 +189,7 @@ export function installTauriMock(): void {
     device_selection_version: [1, 1],
     preferred_mic_device: null,
     preferred_system_device: null,
+    detect_meetings: true,
   };
   let notificationSettings: Args = {
     recording_notifications: true,

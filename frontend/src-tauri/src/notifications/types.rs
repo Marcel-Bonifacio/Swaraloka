@@ -21,6 +21,8 @@ pub enum NotificationType {
     RecordingResumed,
     TranscriptionComplete,
     MeetingReminder(u64), // Duration in minutes
+    /// Another app started using the microphone; the name of the app.
+    MeetingDetected(String),
     SystemError(String),
     Test, // For testing notifications
 }
@@ -34,6 +36,7 @@ impl NotificationType {
             Self::RecordingResumed => "recording_resumed",
             Self::TranscriptionComplete => "transcription_complete",
             Self::MeetingReminder(_) => "meeting_reminder",
+            Self::MeetingDetected(_) => "meeting_detected",
             Self::SystemError(_) => "system_error",
             Self::Test => "test",
         }
@@ -190,6 +193,17 @@ impl Notification {
         Notification::new("Swaraloka", body, NotificationType::MeetingReminder(minutes_until))
             .with_priority(NotificationPriority::High)
             .with_timeout(NotificationTimeout::Seconds(10))
+    }
+
+    pub fn meeting_detected(app: impl Into<String>) -> Self {
+        let app = app.into();
+        Notification::new(
+            "Record this meeting?",
+            format!("{} is using the microphone. Open Swaraloka to record.", app),
+            NotificationType::MeetingDetected(app),
+        )
+        .with_priority(NotificationPriority::High)
+        .with_timeout(NotificationTimeout::Seconds(10))
     }
 
     pub fn system_error(error: impl Into<String>) -> Self {
