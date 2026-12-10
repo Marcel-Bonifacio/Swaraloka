@@ -27,6 +27,9 @@ pub struct RecordingPreferences {
     pub preferred_mic_device: Option<String>,
     #[serde(default)]
     pub preferred_system_device: Option<String>,
+    /// Offer to record when another app starts using the microphone.
+    #[serde(default = "detect_meetings_default")]
+    pub detect_meetings: bool,
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub system_audio_backend: Option<String>,
@@ -43,10 +46,15 @@ impl Default for RecordingPreferences {
             migrated_from: [None, None],
             preferred_mic_device: None,
             preferred_system_device: None,
+            detect_meetings: true,
             #[cfg(target_os = "macos")]
             system_audio_backend: Some("coreaudio".to_string()),
         }
     }
+}
+
+fn detect_meetings_default() -> bool {
+    true
 }
 
 // Legacy selections appended a role suffix; current IDs must remain literal.
@@ -425,7 +433,9 @@ pub async fn set_recording_preferences<R: Runtime>(
 ) -> Result<(), String> {
     save_recording_preferences(&app, &preferences)
         .await
-        .map_err(|e| format!("Failed to save recording preferences: {}", e))
+        .map_err(|e| format!("Failed to save recording preferences: {}", e))?;
+    crate::meeting_detection::set_enabled(preferences.detect_meetings);
+    Ok(())
 }
 
 #[tauri::command]

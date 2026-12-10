@@ -21,6 +21,7 @@ The name comes from Sanskrit: *swara* (voice, tone) and *loka* (world, place).
 ## What it does
 
 - **Records both sides of a call.** Microphone and system audio are captured together, so Zoom, Teams, Meet and other apps work without a bot joining the call. You can pause and resume.
+- **Notices when a call starts.** When Zoom, Teams, a browser or another app starts using the microphone, Swaraloka offers to record with one click. It only checks which apps use the microphone, never what they hear. Turn it off in Settings.
 - **Transcribes on your computer.** Choose [Whisper](https://github.com/ggerganov/whisper.cpp) or [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). The transcript appears while you record. Pick the spoken language, or let the model detect it.
 - **Puts names to voices.** While you record, lines are marked as yours or the other side's. After the meeting, Swaraloka tells the other voices apart, and once you name someone it recognises them in later meetings. This uses a 26.5 MB voice model you download in Settings, and runs on your computer.
 - **Summarizes with the model you pick.** A built-in local model, [Ollama](https://ollama.com) on your own machine, or a cloud provider with your own key: OpenAI, Anthropic, Groq, OpenRouter, or any OpenAI-compatible endpoint.

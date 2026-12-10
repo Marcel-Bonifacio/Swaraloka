@@ -16,6 +16,7 @@ import { OnboardingProvider } from '@/contexts/OnboardingContext';
 import { loadBetaFeatures } from '@/types/betaFeatures';
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast';
 import { MemoryPressureNotice } from '@/components/shared/MemoryPressureNotice';
+import { MeetingDetectionPrompt } from '@/components/MeetingDetection/MeetingDetectionPrompt';
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider';
 import { ImportDropOverlay } from '@/components/ImportAudio/ImportDropOverlay';
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext';
@@ -332,6 +333,7 @@ export default function App() {
                           // Inset layout: the sidebar sits on the grey canvas; MainContent renders the
                           // routed page inside one rounded --bg panel inset 8px from the window edges.
                           <div className="flex h-full min-h-0 overflow-hidden bg-canvas text-text">
+                            <MeetingDetectionPrompt />
                             <Sidebar />
                             <MainContent>
                               <Routes />
