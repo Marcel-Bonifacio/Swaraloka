@@ -42,6 +42,8 @@ pub struct TranscriptSearchResult {
     #[serde(rename = "matchContext")]
     pub match_context: String,
     pub timestamp: String,
+    /// Where `match_context` comes from: "title", "transcript" or "summary".
+    pub source: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

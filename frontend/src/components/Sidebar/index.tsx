@@ -21,12 +21,16 @@ import { MenuItem, MoreMenu } from '@/components/ui/menu';
 import { Spinner } from '@/components/ui/spinner';
 import Logo from '../Logo';
 import { shouldFocusSearchOnSlash } from '@/lib/utils';
+import { highlightParts } from '@/lib/search-highlight';
 
 /** Sidebar widths in px (spec: 248 expanded, 64 collapsed). */
 export const SIDEBAR_WIDTH = 248;
 export const SIDEBAR_COLLAPSED_WIDTH = 64;
 
 const INTRO_MEETING: CurrentMeeting = { id: 'intro-call', title: '+ New Call' };
+
+/** Pause after typing before searching, so each key press doesn't start a search. */
+const SEARCH_DELAY_MS = 150;
 
 /** Wraps a collapsed-rail control in a tooltip that names it (the control has the same aria-label). */
 function RailTooltip({
@@ -167,6 +171,7 @@ function MeetingRow({
   meeting,
   active,
   match,
+  query,
   onOpen,
   onRename,
   onDelete,
@@ -174,6 +179,7 @@ function MeetingRow({
   meeting: CurrentMeeting;
   active: boolean;
   match?: string;
+  query: string;
   onOpen: () => void;
   onRename: () => void;
   onDelete: () => void;
@@ -208,7 +214,19 @@ function MeetingRow({
             {time}
           </span>
         </span>
-        {match && <span className="mt-0.5 line-clamp-2 text-small text-muted">{match}</span>}
+        {match && (
+          <span className="mt-0.5 line-clamp-2 text-small text-muted">
+            {highlightParts(match, query).map((part, i) =>
+              part.hit ? (
+                <span key={i} className="font-medium text-ink">
+                  {part.text}
+                </span>
+              ) : (
+                part.text
+              ),
+            )}
+          </span>
+        )}
       </button>
       <div
         className={clsx(
@@ -333,9 +351,17 @@ export default function Sidebar() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(searchTimer.current), []);
+
   const handleSearchChange = (value: string) => {
     setSearchQuery(value);
-    void searchTranscripts(value);
+    clearTimeout(searchTimer.current);
+    if (!value.trim()) {
+      void searchTranscripts(value);
+      return;
+    }
+    searchTimer.current = setTimeout(() => void searchTranscripts(value), SEARCH_DELAY_MS);
   };
 
   const query = searchQuery.trim().toLowerCase();
@@ -345,7 +371,7 @@ export default function Sidebar() {
     return map;
   }, [query, searchResults]);
 
-  // Search: transcript hits (by id) or a case-insensitive title match.
+  // Search: meetings found by the full-text search, or a title containing the query.
   const visibleMeetings = useMemo(() => {
     if (!query) return meetings;
     return meetings.filter((m) => matchById.has(m.id) || (m.title ?? '').toLowerCase().includes(query));
@@ -495,6 +521,7 @@ export default function Sidebar() {
                     meeting={meeting}
                     active={currentMeeting?.id === meeting.id}
                     match={matchById.get(meeting.id)}
+                    query={query}
                     onOpen={() => openMeeting(meeting)}
                     onRename={() => setRenameTarget(meeting)}
                     onDelete={() => setDeleteTarget(meeting)}
@@ -508,7 +535,7 @@ export default function Sidebar() {
               {query ? (
                 <>
                   <p className="text-body font-medium text-ink">No results</p>
-                  <p className="mt-1 text-small text-muted">No meeting titles or transcripts match this search.</p>
+                  <p className="mt-1 text-small text-muted">No meeting titles, transcripts or summaries match this search.</p>
                 </>
               ) : (
                 <>
