@@ -8,10 +8,12 @@ use tokio_util::sync::CancellationToken;
 use log::{error, info, warn};
 
 static THINK_ENVELOPE_REGEX: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?is)<think(?:ing)?(?:\s+[^>]*)?>.*?</think(?:ing)?\s*>").unwrap()
+    Regex::new(r"(?is)<think(?:ing)?(?:\s+[^>]*)?>.*?</think(?:ing)?\s*>|<\|channel>.*?<channel\|>")
+        .unwrap()
 });
-static THINK_MARKER_REGEX: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?is)</?think(?:ing)?(?:\s+[^>]*)?>").unwrap());
+static THINK_MARKER_REGEX: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)</?think(?:ing)?(?:\s+[^>]*)?>|<\|channel>|<channel\|>").unwrap()
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanedLlmMarkdown {
@@ -874,11 +876,20 @@ mod tests {
     }
 
     #[test]
+    fn cleaner_removes_gemma4_thought_channels() {
+        let cleaned =
+            clean_llm_markdown_detailed("<|channel>thought\nprivate\n<channel|># Meeting\nHello");
+        assert!(cleaned.reasoning_stripped);
+        assert_eq!(cleaned.markdown, "# Meeting\nHello");
+    }
+
+    #[test]
     fn cleaner_rejects_unterminated_reasoning_markers() {
         for raw in [
             "Visible\n<think>private",
             "Visible\n</thinking>",
             "Visible\n<think class=\"internal\">private",
+            "Visible\n<|channel>thought\nprivate",
         ] {
             let cleaned = clean_llm_markdown_detailed(raw);
             assert_eq!(
