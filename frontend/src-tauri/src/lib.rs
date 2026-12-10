@@ -50,6 +50,7 @@ pub mod meeting_paths;
 pub mod memory_tier;
 pub mod model_files;
 pub mod bookmarks;
+pub mod memory_report;
 pub mod memory_watchdog;
 pub mod speech_idle;
 pub mod notifications;
@@ -570,6 +571,7 @@ pub fn run() {
                     .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
                     .unwrap_or(false);
             let app_data_dir = _app.path().app_data_dir().ok();
+            let memory_log_dir = app_data_dir.as_deref().map(startup_log_directory);
             match split_startup_logger(_app.handle(), app_data_dir, verbose) {
                 Ok(((level, logger), persistent)) => {
                     if tauri_plugin_log::attach_logger(level, logger).is_err() || !persistent {
@@ -583,6 +585,7 @@ pub fn run() {
             memory_tier::init(_app.handle());
             tuning::init(_app.handle());
             memory_watchdog::start(_app.handle().clone());
+            memory_report::start(memory_log_dir);
             speech_idle::start();
 
             if memory_tier::needs_older_cpu_build() {

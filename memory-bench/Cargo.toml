@@ -1,0 +1,38 @@
+[package]
+name = "memory-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Measures the memory Swaraloka's speech and summary models use for one meeting"
+
+[dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+log = "0.4"
+hound = "3.5"
+sysinfo = "0.32"
+# The same versions as the app, so the included app code builds the same way.
+silero_rs = { git = "https://github.com/emotechlab/silero-rs", rev = "26a6460", package = "silero" }
+ort = { version = "2.0.0-rc.10" }
+ndarray = "0.16"
+once_cell = "1.17.1"
+regex = "1.11.0"
+thiserror = "2.0.16"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.13.2", features = ["raw-api", "metal", "coreml"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = { version = "0.13.2", features = ["raw-api"] }
+
+[features]
+# Mirrors the app's GPU features, which the included acceleration code checks.
+metal = ["whisper-rs/metal"]
+cuda = ["whisper-rs/cuda"]
+vulkan = ["whisper-rs/vulkan"]
+hipblas = ["whisper-rs/hipblas"]
+
+[dev-dependencies]
+# The included hardware_detector.rs tests use it.
+tempfile = "3"

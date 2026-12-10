@@ -3,7 +3,8 @@ resolver = "2"
 members = [
     "frontend/src-tauri",
     "llama-helper",
-    "swaraloka-cli"
+    "swaraloka-cli",
+    "memory-bench"
 ]
 
 # Shared workspace settings
