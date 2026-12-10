@@ -772,6 +772,8 @@ pub async fn api_save_transcript<R: Runtime>(
     transcripts: Vec<serde_json::Value>,
     folder_path: Option<String>,
     auth_token: Option<String>,
+    // Moments marked during the recording, in seconds (bookmarks.rs).
+    bookmarks: Option<Vec<f64>>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
         "Transcript save requested; transcript_count={}, folder_configured={}, auth_present={}",
@@ -820,6 +822,12 @@ pub async fn api_save_transcript<R: Runtime>(
                 "Successfully saved transcript and created meeting with id: {}",
                 meeting_id
             );
+            // The meeting is saved either way; a failure only loses its marks.
+            if let Err(e) =
+                crate::bookmarks::save(pool, &meeting_id, bookmarks.as_deref().unwrap_or_default()).await
+            {
+                log_warn!("Marked moments not saved: {}", e);
+            }
             Ok(serde_json::json!({
                 "status": "success",
                 "message": "Transcript saved successfully",

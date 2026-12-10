@@ -165,6 +165,8 @@ tauri-plugin-notification = "2.3.1"
 # Desktop-only single instance guard
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "=2.3.7"
+# Marks a moment in a recording from any app; registered only while recording.
+tauri-plugin-global-shortcut = "~2.3.2"
 
 # macOS-specific dependencies with Metal GPU acceleration
 [target.'cfg(target_os = "macos")'.dependencies]

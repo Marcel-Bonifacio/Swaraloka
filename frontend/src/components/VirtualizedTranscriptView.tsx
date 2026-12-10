@@ -1,6 +1,6 @@
-import { useReducer, useRef, startTransition, useEffect, memo } from 'react';
+import { useReducer, useRef, startTransition, useEffect, useMemo, memo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, Bookmark } from 'lucide-react';
 import { useAutoScroll } from '@/hooks/useAutoScroll';
 import { useTranscriptStreaming } from '@/hooks/useTranscriptStreaming';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
@@ -9,6 +9,7 @@ import { Chip } from '@/components/ui/chip';
 import { TranscriptSegmentData } from '@/types';
 import { ConfidenceIndicator } from './ConfidenceIndicator';
 import { startsTurn } from '@/lib/speakers';
+import { markedSegmentIds } from '@/lib/bookmarks';
 
 export interface VirtualizedTranscriptViewProps {
   /** Transcript segments to display */
@@ -46,6 +47,8 @@ export interface VirtualizedTranscriptViewProps {
    * Without it, the name is plain text.
    */
   renderSpeaker?: (segment: TranscriptSegmentData) => React.ReactNode;
+  /** Moments marked while recording, in seconds; the line each falls in shows a bookmark. */
+  bookmarks?: number[];
 
   // Pagination props (infinite scroll)
   hasMore?: boolean;
@@ -122,6 +125,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
   showConfidence,
   size,
   speaker,
+  marked = false,
 }: {
   id: string;
   timestamp: number;
@@ -132,6 +136,8 @@ const TranscriptSegment = memo(function TranscriptSegment({
   size: 'md' | 'lg';
   /** Shown above the text when this line starts a new speaker's turn. */
   speaker?: React.ReactNode;
+  /** The user marked a moment during this line. */
+  marked?: boolean;
 }) {
   const cleaned = cleanStopWords(text);
   const isSilence = !cleaned && text.trim() === '';
@@ -143,6 +149,12 @@ const TranscriptSegment = memo(function TranscriptSegment({
         className={`flex w-16 shrink-0 items-center gap-1.5 text-small tabular-nums text-muted ${TIME_OFFSET[size]}`}
       >
         <span>{formatRowTime(timestamp)}</span>
+        {marked && (
+          <>
+            <Bookmark className="size-3 shrink-0 fill-current text-ink" aria-hidden="true" />
+            <span className="sr-only">Marked moment</span>
+          </>
+        )}
         {confidence !== undefined && showConfidence && confidence < 0.7 && (
           <ConfidenceIndicator confidence={confidence} showIndicator={showConfidence} />
         )}
@@ -174,6 +186,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   size = 'md',
   contentClassName = 'px-4 py-3',
   renderSpeaker,
+  bookmarks,
   hasMore = false,
   isLoadingMore = false,
   totalCount = 0,
@@ -261,6 +274,11 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
   const showListening = !isStopping && isRecording && !isPaused && !isProcessing && segments.length > 0;
   const showJumpToLatest = !disableAutoScroll && isRecording && !autoScroll && segments.length > 0;
 
+  const markedIds = useMemo(
+    () => markedSegmentIds(segments, bookmarks ?? [], !hasMore),
+    [segments, bookmarks, hasMore],
+  );
+
   const renderSegment = (segment: TranscriptSegmentData, index: number) => {
     const showSpeaker = startsTurn(segments[index - 1]?.speaker, segment.speaker, index === 0);
     return (
@@ -273,6 +291,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         showConfidence={showConfidence}
         size={size}
         speaker={showSpeaker ? (renderSpeaker ? renderSpeaker(segment) : segment.speaker) : undefined}
+        marked={markedIds.has(segment.id)}
       />
     );
   };

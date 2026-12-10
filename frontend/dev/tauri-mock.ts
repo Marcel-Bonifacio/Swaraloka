@@ -419,6 +419,8 @@ export function installTauriMock(): void {
   }
 
   // ---------------------------------------------------------------- recording simulation
+  // Moments marked in the live mock recording, in seconds.
+  let mockMarks: number[] = [];
   const rec = {
     active: false,
     paused: false,
@@ -1218,6 +1220,7 @@ export function installTauriMock(): void {
       if (rec.active) throw 'Recording already in progress';
       emit('recording-starting', { message: 'Starting recording' });
       await sleep(500);
+      mockMarks = [];
       beginRecording(meetingName ?? null);
       emit('recording-started', { message: 'Recording started', devices: ['Mock Microphone', 'Mock System Audio'], workers: 1 });
       return null;
@@ -1352,6 +1355,19 @@ export function installTauriMock(): void {
       logActivity('you', 'activity.exported', null, { entries: activity.length });
       return 'swaraloka-activity.json';
     },
+
+    // Marked moments: kept for the live recording only; the synthetic meetings have none.
+    mark_moment: () => {
+      if (!rec.active) throw 'Nothing is recording.';
+      const at = rec.seconds;
+      if (!mockMarks.some((m) => Math.abs(m - at) < 2)) {
+        mockMarks.push(at);
+        emit('bookmark-added', { at });
+      }
+      return at;
+    },
+    get_recording_bookmarks: () => mockMarks,
+    get_meeting_bookmarks: () => [],
 
     // Audio level monitoring (synthetic levels are not generated)
     start_audio_level_monitoring: () => null,

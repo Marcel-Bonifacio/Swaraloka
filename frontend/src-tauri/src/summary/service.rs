@@ -596,9 +596,18 @@ impl SummaryService {
         };
         let template_fingerprint = template_cache_fingerprint(&template);
 
+        // Moments marked while recording. They change the report, so they are part of what a
+        // cached summary is checked against; with none, the check is the same as before.
+        let marked_moments = crate::bookmarks::summary_context(&pool, &meeting_id).await;
+        let prompt_for_cache = if marked_moments.is_empty() {
+            custom_prompt.clone()
+        } else {
+            format!("{custom_prompt}\n<marked_moments>\n{marked_moments}")
+        };
+
         let cache_source = build_summary_cache_source(
             &text,
-            &custom_prompt,
+            &prompt_for_cache,
             &template_id,
             &template_fingerprint,
             token_threshold,
@@ -646,6 +655,7 @@ impl SummaryService {
             &final_api_key,
             &text,
             &custom_prompt,
+            &marked_moments,
             &template_id,
             &template,
             token_threshold,

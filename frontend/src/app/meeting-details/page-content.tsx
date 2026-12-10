@@ -109,6 +109,21 @@ export default function PageContent({
     }
   }, [currentMeeting, meeting.id, setMeetingTitle]);
 
+  // Moments marked while this meeting was recorded.
+  const [bookmarks, setBookmarks] = useState<number[]>([]);
+  useEffect(() => {
+    let active = true;
+    setBookmarks([]);
+    invoke<number[]>('get_meeting_bookmarks', { meetingId: meeting.id })
+      .then((list) => {
+        if (active) setBookmarks(list ?? []);
+      })
+      .catch((error) => console.warn('Marked moments not loaded:', error));
+    return () => {
+      active = false;
+    };
+  }, [meeting.id]);
+
   const handleRegisterModalOpen = useCallback((openFn: () => void) => {
     openModelSettingsRef.current = openFn;
   }, []);
@@ -265,6 +280,7 @@ export default function PageContent({
             loadedCount={loadedCount}
             onLoadMore={onLoadMore}
             renderSpeaker={renderSpeaker}
+            bookmarks={bookmarks}
           />
         }
         summary={
