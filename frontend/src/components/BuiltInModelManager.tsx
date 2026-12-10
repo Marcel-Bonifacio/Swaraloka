@@ -32,6 +32,8 @@ interface DownloadProgressInfo {
 const TAGLINES: Record<string, string> = {
   'qwen3.5:2b': 'Balanced speed and quality',
   'qwen3.5:4b': 'Higher quality, slower',
+  'gemma4:e4b': 'Detailed, needs about 6 GB of memory',
+  'gemma4:e2b': 'Smaller Gemma 4, needs about 4 GB of memory',
   'gemma3:4b': 'Balanced, needs about 3.5 GB of memory',
   'gemma3:1b': 'Fastest, needs about 1 GB of memory',
 };

@@ -94,6 +94,8 @@ Model directories and acceleration behavior depend on application configuration 
 
 On x86 CPUs without AVX2, Standard uses Whisper small, because Parakeet's runtime needs AVX2.
 
+Other built-in summary models can be chosen under Settings > Summary. Gemma 4 E2B (about 3 GB on disk) and E4B (about 4.7 GB) are larger than the tier defaults, so they fit the Max tier's target; on Lite or Standard they go over it. Gemma 4 runs with thinking off: its prompt never starts the system turn with `<|think|>`, and any `<|channel>…<channel|>` block in the answer is removed like a `<think>` block.
+
 The tier sets which models onboarding downloads and how much memory the built-in summary model may use. Changing the tier in Settings changes the limits at once; the tier's models are offered, and each is switched only after it has downloaded.
 
 Peak memory stays near the target because the speech model and a local summary model are never loaded together:

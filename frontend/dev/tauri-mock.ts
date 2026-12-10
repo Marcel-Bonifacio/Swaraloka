@@ -259,6 +259,8 @@ export function installTauriMock(): void {
   ];
   const builtinModels: Args[] = [
     { name: 'gemma3:1b', display_name: 'Gemma 3 1B (Fast)', status: { type: flags.onboarding ? 'not_downloaded' : 'available' }, path: '', size_mb: 806, context_size: 32768, description: 'Small and fast.', gguf_file: 'gemma3-1b.gguf' },
+    { name: 'gemma4:e4b', display_name: 'Gemma 4 E4B', status: { type: 'not_downloaded' }, path: '', size_mb: 4747, context_size: 32768, description: 'Gemma 4 model for detailed summaries.', gguf_file: 'gemma-4-E4B-it-Q4_K_M.gguf' },
+    { name: 'gemma4:e2b', display_name: 'Gemma 4 E2B', status: { type: 'not_downloaded' }, path: '', size_mb: 2963, context_size: 32768, description: 'Smaller Gemma 4 model.', gguf_file: 'gemma-4-E2B-it-Q4_K_M.gguf' },
     { name: 'gemma3:4b', display_name: 'Gemma 3 4B (Balanced)', status: { type: 'not_downloaded' }, path: '', size_mb: 2490, context_size: 32768, description: 'Better summaries, slower.', gguf_file: 'gemma3-4b.gguf' },
   ];
   const ollamaModels: Args[] = [
@@ -610,10 +612,12 @@ export function installTauriMock(): void {
           downloaded_mb,
           total_mb: model.size_mb,
           speed_mbps: 42,
-          status: progress >= 100 ? 'completed' : 'downloading',
+          status: 'downloading',
         });
       }, 6000);
+      // Like the app: mark the model ready first, then report the download as finished.
       model.status = { type: 'available' };
+      emit('builtin-ai-download-progress', { model: modelName, progress: 100, status: 'completed' });
       return null;
     },
     builtin_ai_cancel_download: ({ modelName }) => {
