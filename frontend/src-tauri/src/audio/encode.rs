@@ -1,18 +1,80 @@
 use super::ffmpeg::find_ffmpeg_path; // Correct path to encode module
 use super::AudioDevice;
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::{
     path::PathBuf,
     process::{Command, Stdio},
 };
-use log::{debug, error};
+use log::{debug, error, info, warn};
 
 pub struct AudioInput {
     pub data: Arc<Vec<f32>>,
     pub sample_rate: u32,
     pub channels: u16,
     pub device: Arc<AudioDevice>,
+}
+
+/// Codec for saved recordings. Opus speech at 32 kbps is about a sixth of the
+/// size of the AAC at 192 kbps used before, at similar quality for meetings.
+/// Both go in an MP4 file, so recordings keep the name `audio.mp4`, older AAC
+/// recordings read as before, and checkpoints join without re-encoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingCodec {
+    Opus,
+    Aac,
+}
+
+impl RecordingCodec {
+    fn ffmpeg_args(self) -> &'static [&'static str] {
+        match self {
+            RecordingCodec::Opus => &["-c:a", "libopus", "-b:a", "32k"],
+            RecordingCodec::Aac => &["-c:a", "aac", "-b:a", "192k", "-profile:a", "aac_low"],
+        }
+    }
+}
+
+static RECORDING_CODEC: OnceLock<RecordingCodec> = OnceLock::new();
+
+/// Opus when the bundled FFmpeg has the libopus encoder, AAC otherwise. Asked
+/// once per run, so every checkpoint of a recording uses the same codec.
+pub fn recording_codec() -> RecordingCodec {
+    *RECORDING_CODEC.get_or_init(|| {
+        let Some(ffmpeg_path) = find_ffmpeg_path() else {
+            return RecordingCodec::Aac;
+        };
+        let mut command = Command::new(ffmpeg_path);
+        command
+            .args(["-hide_banner", "-encoders"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let codec = match command.output() {
+            Ok(output) if lists_libopus(&String::from_utf8_lossy(&output.stdout)) => {
+                RecordingCodec::Opus
+            }
+            Ok(_) => RecordingCodec::Aac,
+            Err(e) => {
+                warn!("Could not list FFmpeg encoders ({}); saving recordings as AAC", e);
+                RecordingCodec::Aac
+            }
+        };
+        info!("Recordings are saved as {:?}", codec);
+        codec
+    })
+}
+
+/// True when `ffmpeg -encoders` output lists the libopus encoder.
+fn lists_libopus(encoders: &str) -> bool {
+    encoders
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some("libopus"))
 }
 
 pub fn encode_single_audio(
@@ -44,12 +106,9 @@ pub fn encode_single_audio(
             &channels.to_string(),
             "-i",
             "pipe:0",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k", // Increased from 64k for better audio quality (especially for speech)
-            "-profile:a",
-            "aac_low", // Use AAC-LC profile for better compatibility
+        ])
+        .args(recording_codec().ffmpeg_args())
+        .args([
             "-movflags",
             "+faststart", // Optimize for web streaming
             "-f",
@@ -99,4 +158,18 @@ pub fn encode_single_audio(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_libopus_in_the_encoder_list() {
+        let with = " A....D aac                  AAC (Advanced Audio Coding)\n A..X.D opus                 Opus\n A....D libopus              libopus Opus (codec opus)\n";
+        let without = " A....D aac                  AAC (Advanced Audio Coding)\n A..X.D opus                 Opus\n";
+        assert!(lists_libopus(with));
+        assert!(!lists_libopus(without));
+        assert!(!lists_libopus(""));
+    }
 }
