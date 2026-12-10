@@ -64,6 +64,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Whisper model loading and acceleration | [whisper_engine/](frontend/src-tauri/src/whisper_engine/) |
 | Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
 | Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
+| Action items across meetings | [action_items/](frontend/src-tauri/src/action_items/) |
 | UI shell, routes and build | [App.tsx](frontend/src/App.tsx), [navigation.ts](frontend/src/lib/navigation.ts), [vite.config.mts](frontend/vite.config.mts) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
