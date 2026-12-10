@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { findSpeakersAfterRecording } from '@/lib/speakers';
 import { useRouter } from '@/lib/navigation';
 import { displayTitleFor, forgetDisplayTitle } from '@/lib/meetingTitle';
 import { dismissRecordingNotification } from '@/lib/recordingNotification';
@@ -293,6 +294,9 @@ export function useRecordingStop(
 
           // Mark meeting as saved in IndexedDB (for recovery system)
           await markMeetingAsSaved();
+
+          // Put names to voices in the background (when turned on in Settings).
+          void findSpeakersAfterRecording(meetingId);
 
           // Clean up session storage
           sessionStorage.removeItem('last_recording_folder_path');

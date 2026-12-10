@@ -55,6 +55,9 @@ export interface MeetingHeaderProps {
   onCopySummary: () => void;
   onOpenMeetingFolder: () => Promise<void>;
   onRefetchTranscripts?: () => Promise<void>;
+  /** Groups the meeting's lines by voice. Missing when the voice model isn't downloaded. */
+  onFindSpeakers?: () => void;
+  isFindingSpeakers?: boolean;
 }
 
 /**
@@ -74,6 +77,8 @@ export function MeetingHeader({
   onCopySummary,
   onOpenMeetingFolder,
   onRefetchTranscripts,
+  onFindSpeakers,
+  isFindingSpeakers = false,
 }: MeetingHeaderProps) {
   const router = useRouter();
   const platform = usePlatform();
@@ -171,6 +176,11 @@ export function MeetingHeader({
               Copy summary
             </MenuItem>
             <MenuItem onSelect={() => void onOpenMeetingFolder()}>{folderLabel}</MenuItem>
+            {onFindSpeakers && (
+              <MenuItem onSelect={onFindSpeakers} disabled={isFindingSpeakers}>
+                Find speakers
+              </MenuItem>
+            )}
             {canRetranscribe && <MenuItem onSelect={() => setShowRetranscribe(true)}>Re-transcribe…</MenuItem>}
             <MenuSeparator />
             <MenuItem destructive onSelect={() => setConfirmDelete(true)}>

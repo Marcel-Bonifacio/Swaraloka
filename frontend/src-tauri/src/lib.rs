@@ -50,6 +50,7 @@ pub mod anthropic;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
+pub mod speakers;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -788,6 +789,14 @@ pub fn run() {
             api::api_get_meeting_transcripts,
             api::api_save_meeting_title,
             api::api_save_transcript,
+            speakers::speakers_model_status,
+            speakers::speakers_download_model,
+            speakers::speakers_delete_model,
+            speakers::api_find_speakers,
+            speakers::api_list_people,
+            speakers::api_name_speaker,
+            speakers::api_rename_person,
+            speakers::api_delete_person,
             api::open_meeting_folder,
             api::open_external_url,
             // Custom OpenAI commands

@@ -7,3 +7,7 @@ Meetily is released under the MIT licence, and Swaraloka keeps that licence. The
 Meetily and Meetily PRO are trademarks and products of Zackriya Solutions. Swaraloka is an independent project. It is not affiliated with, sponsored by or endorsed by Zackriya Solutions, and it does not include Meetily PRO code.
 
 References to Meetily that remain in this repository either give credit to the upstream project or let Swaraloka import data from an existing Meetily installation.
+
+## Third-party models
+
+Speaker recognition downloads, on request, the [WeSpeaker ResNet34 VoxCeleb model](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34) from the [WeSpeaker](https://github.com/wenet-e2e/wespeaker) project, released under the Apache License 2.0. The model is not included in this repository or in the app.

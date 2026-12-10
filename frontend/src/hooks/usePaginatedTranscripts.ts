@@ -25,6 +25,8 @@ interface UsePaginatedTranscriptsReturn {
     loadMore: () => Promise<void>;
     reset: () => void;
     refetch: () => Promise<void>;
+    /** Re-reads speaker names for the lines already loaded, keeping the list and scroll as they are. */
+    refreshSpeakers: () => Promise<void>;
 }
 
 /**
@@ -37,6 +39,9 @@ function convertTranscriptsToSegments(transcripts: Transcript[]): TranscriptSegm
         endTime: t.audio_end_time,
         text: t.text,
         confidence: t.confidence,
+        speaker: t.speaker_name,
+        speakerId: t.speaker_id,
+        speakerGroup: t.speaker_group,
     }));
 }
 
@@ -171,6 +176,29 @@ export function usePaginatedTranscripts({
         }
     }, [hasMore, meetingId, loadTranscriptsAtOffset, isLoading, isCurrentRequest]);
 
+    // Names changed: patch the speaker fields of loaded lines in place.
+    const refreshSpeakers = useCallback(async () => {
+        const requestId = requestIdRef.current;
+        if (!meetingId || !isCurrentRequest(requestId)) return;
+        try {
+            const response = await invoke<PaginatedTranscriptsResponse>('api_get_meeting_transcripts', {
+                meetingId,
+                limit: Math.max(offsetRef.current, DEFAULT_PAGE_SIZE),
+                offset: 0,
+            });
+            if (!isCurrentRequest(requestId)) return;
+            const byId = new Map(response.transcripts.map(t => [t.id, t]));
+            setTranscripts(prev => prev.map(t => {
+                const fresh = byId.get(t.id);
+                return fresh
+                    ? { ...t, speaker_name: fresh.speaker_name, speaker_id: fresh.speaker_id, speaker_group: fresh.speaker_group }
+                    : t;
+            }));
+        } catch (err) {
+            console.error('Failed to refresh speaker names:', err);
+        }
+    }, [meetingId, isCurrentRequest]);
+
     // Force refetch of data (e.g., after retranscription)
     const refetch = useCallback(async () => {
         if (!meetingId || activeMeetingIdRef.current !== meetingId) return;
@@ -219,5 +247,6 @@ export function usePaginatedTranscripts({
         loadMore,
         reset,
         refetch,
+        refreshSpeakers,
     };
 }
