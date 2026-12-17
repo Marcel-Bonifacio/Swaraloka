@@ -87,7 +87,8 @@ jobs:
       platform: ${{ matrix.platform }}
       target: ${{ matrix.target }}
       build-args: ${{ matrix.args }}
-      sign-binaries: true
+      # No Apple or DigiCert certificates are set up, so release builds are unsigned (macOS uses an ad-hoc signature).
+      sign-binaries: false
       asset-prefix: "swaraloka"
       upload-artifacts: false  # tauri-action uploads directly to release
       release-id: ${{ needs.create-release.outputs.release-id }}

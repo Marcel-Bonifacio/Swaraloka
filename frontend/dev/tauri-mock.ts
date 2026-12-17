@@ -534,7 +534,7 @@ export function installTauriMock(): void {
     },
 
     // Core plugins
-    'plugin:app|version': () => '0.5.0-mock',
+    'plugin:app|version': () => '1.0.0-mock',
     'plugin:app|name': () => 'Swaraloka',
     'plugin:app|tauri_version': () => '2.0.0',
     'plugin:path|resolve_directory': () => '/mock/app-data',

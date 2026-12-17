@@ -62,7 +62,7 @@ Details are in the [privacy policy](PRIVACY_POLICY.md).
 
 ## Status
 
-Swaraloka is **pre-alpha**. It is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily) 0.5.0, and the features above come from that release. There are no Swaraloka releases yet: build from source, expect breaking changes, and note that builds are unsigned.
+Swaraloka is **pre-alpha**. It is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily) 0.5.0, and the features above come from that release. Download a build from [Releases](https://github.com/Marcel-Bonifacio/Swaraloka/releases) or build from source, and expect breaking changes. Builds are unsigned: on macOS, open the app once, then choose Open Anyway in System Settings > Privacy & Security; on Windows, choose More info > Run anyway.
 
 | Milestone | Plan |
 | --- | --- |
