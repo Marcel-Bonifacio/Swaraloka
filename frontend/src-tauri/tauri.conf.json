@@ -1,7 +1,7 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
     "productName": "Swaraloka",
-    "version": "0.5.0",
+    "version": "1.0.0",
     "identifier": "io.github.marcel-bonifacio.swaraloka",
     "build": {
         "frontendDist": "../out",
